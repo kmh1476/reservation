@@ -126,7 +126,7 @@ body { background: var(--paper); color: var(--ink); font-family: 'Pretendard', s
 .memo-panel .panel-title { font-size: 1rem; }
 
 .memo-input-row { display: flex; gap: 6px; margin-bottom: 10px; }
-.memo-input { flex: 1; padding: 8px 10px; border: 1.5px solid var(--border); background: var(--paper); font-size: .82rem; font-family: inherit; outline: none; border-radius: 4px; min-width: 0; }
+.memo-input { flex: 1; width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1.5px solid var(--border); background: var(--paper); font-size: .82rem; font-family: inherit; outline: none; border-radius: 4px; min-width: 0; }
 .memo-input:focus { border-color: var(--ink); }
 .memo-add-btn { padding: 8px 12px; background: var(--ink); color: #fff; border: none; cursor: pointer; font-size: .78rem; font-weight: 600; border-radius: 4px; white-space: nowrap; }
 
@@ -831,3 +831,185 @@ body { background: var(--paper); color: var(--ink); font-family: 'Pretendard', s
 }
 .pw-modal-save:hover { background: #357abd; }
 .pw-modal-msg { text-align: center; font-size: 0.85rem; margin-top: 5px; }
+
+/* ── 🖨️ 조퇴증 발급 탭 ── */
+.leave-label {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+.leave-reason-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: var(--paper);
+}
+.leave-radio-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.leave-log-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+.leave-log-item .leave-log-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.leave-log-item .leave-log-meta {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.leave-log-item button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: 0.75rem;
+  padding: 2px 6px;
+}
+.leave-log-item .leave-reprint-btn { color: #3b82f6; }
+.leave-log-item .leave-delete-btn { color: #e74c3c; }
+
+/* 화면에서는 인쇄 영역을 숨겨둠 */
+#leave-slip-print-area { display: none; }
+
+/* 실제 인쇄될 때만 이 영역만 보이게 전환 */
+@media print {
+  body * { visibility: hidden !important; }
+  #leave-slip-print-area, #leave-slip-print-area * { visibility: visible !important; }
+  #leave-slip-print-area {
+    display: block !important;
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%;
+  }
+  @page {
+    /* 🔧 [필요시 수정] 감열지/라벨 프린터의 실제 용지 크기에 맞춰 조정하세요.
+       기본값: 가로 120mm × 세로 56mm (landscape) — 원본 엑셀 매크로의 56mm 높이 기준 */
+    size: 120mm 56mm landscape;
+    margin: 0;
+  }
+}
+
+.leave-slip-copy-pair {
+  display: flex;
+  gap: 0;
+  width: 100%;
+  height: 56mm;
+  box-sizing: border-box;
+  font-family: '굴림', 'Gulim', sans-serif;
+}
+.leave-slip-copy {
+  flex: 1;
+  box-sizing: border-box;
+  border: 1px solid #000;
+  padding: 0;
+  font-size: 8pt;
+  line-height: 1.3;
+  display: flex;
+  flex-direction: column;
+  color: #000;
+}
+/* 🔧 아래 각 줄의 높이는 원본 엑셀 시트의 실제 행 높이 비율을 그대로 계산해서 넣은 값입니다.
+   (제목 21.95pt / 학생정보 16.5pt / 사유 각 14.1pt / 날짜 14.25pt / 담임 26.1pt → mm 환산)
+   나중에 다른 학교 엑셀 양식으로 바뀌면, 그 파일의 행 높이(포인트)만 알려주시면 이 숫자만 바꾸면 돼요. */
+.leave-slip-title {
+  flex: 0 0 7.74mm;
+  font-family: '궁서', '궁서체', 'Gungsuh', serif;
+  font-weight: 800;
+  font-size: 10pt;
+  letter-spacing: 2px;
+  text-align: center;
+  border-bottom: 1px solid #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.leave-slip-who {
+  flex: 0 0 5.82mm;
+  font-weight: 500;
+  font-size: 8.5pt;
+  text-align: left;
+  letter-spacing: 0.5px;
+  padding-left: 3mm;
+  display: flex;
+  align-items: center;
+}
+.leave-reason-row {
+  flex: 0 0 4.97mm;
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  padding-left: 3mm;
+}
+.leave-reason-label {
+  display: inline-block;
+  width: 27mm; /* 🔧 1~3번 라벨 폭 고정 — 라벨이 더 길면 이 숫자를 늘리세요 */
+}
+.leave-reason-detail {
+  flex: 1;
+  padding: 0 1mm;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.leave-slip-date {
+  flex: 0 0 5.03mm;
+  text-align: left;
+  padding-left: 9mm;
+  letter-spacing: 0.5px;
+  display: flex;
+  align-items: center;
+}
+.leave-slip-teacher {
+  flex: 0 0 9.21mm;
+  display: flex;
+  border-top: 1px solid #000;
+}
+.leave-slip-teacher-label {
+  width: 26%; /* 실측 비율 반영 */
+  box-sizing: border-box;
+  border-right: 1px solid #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 7.5pt;
+  line-height: 1.3;
+}
+.leave-slip-teacher-name {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12pt;
+  font-weight: 600;
+  padding: 0.6mm 0;
+}
+
+/* ── 🎓 수시 결과 탭 ── */
+#susi-root { padding: 16px; width: 100%; max-width: 1200px; margin: 0 auto; }
+.susi-cd { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; font-size: .85rem; }
+.susi-cd input, .susi-cd select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 5px; background: #fff; color: var(--ink); font: inherit; }
+.susi-bt { background: var(--ink); color: #fff; border: 0; border-radius: 5px; padding: 6px 12px; font: inherit; cursor: pointer; margin: 2px; }
+.susi-bt.s { background: var(--muted); }
+.susi-g { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; }
+.susi-n { text-align: center; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+.susi-n b { display: block; font-size: 1.4rem; font-family: 'Nanum Myeongjo', serif; }
+.susi-w { overflow-x: auto; }
+.susi-w table { border-collapse: collapse; width: 100%; white-space: nowrap; }
+.susi-w th, .susi-w td { border-bottom: 1px solid var(--border); padding: 5px 8px; text-align: left; }
+.susi-w th { color: var(--muted); font-weight: 600; }
+.susi-pass { color: var(--open); font-weight: 600; } .susi-fail { color: var(--accent); font-weight: 600; } .susi-wait { color: var(--after-accent); font-weight: 600; }
+.susi-m { color: var(--muted); }
