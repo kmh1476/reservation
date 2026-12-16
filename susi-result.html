@@ -56,7 +56,7 @@ function render(){
 $("list").addEventListener("click",e=>{
  const d=e.target.dataset;
  if(d.del!==undefined){if(confirm("이 지원 내역을 삭제할까요?")){apps.splice(+d.del,1);mark();render();}return}
- if(!d.f)return;const a=apps[+d.i];a[d.f]=d.v;
+ if(!d.f||d.v===undefined)return;const a=apps[+d.i];a[d.f]=d.v;
  if(d.f==="s1"){if(d.v==="fail")a.fin="fail";else if(a.fin==="fail")a.fin=""}
  if(d.f==="fin"&&d.v!=="wait")a.wn="";if(d.f==="fin"&&d.v!=="pass")a.reg="";
  mark();render()});
