@@ -17,8 +17,8 @@ input,select,textarea{width:100%;padding:9px;border:1px solid var(--b);border-ra
 </style></head><body><main>
 <h1>📋 수시 결과 입력 <span id="yr" class="m"></span></h1>
 <div id="login" class="card">
- <div class="m">학번과 이름을 입력하면 내 지원 목록이 나와요.</div>
- <input id="sid" inputmode="numeric" placeholder="학번 (예: 30501)"><input id="nm" placeholder="이름">
+ <div class="m">선생님이 개인별로 알려 준 <b>입력 코드</b>를 넣어 주세요. 다른 친구의 코드는 알 수 없고, 코드를 알아야만 내 지원 목록이 열려요.</div>
+ <input id="code" autocapitalize="characters" autocomplete="off" maxlength="8" placeholder="입력 코드 (예: K7M3QX)" style="text-transform:uppercase;letter-spacing:2px">
  <button class="btn" id="go" style="width:100%;margin-top:6px">내 지원 내역 보기</button><div id="e" class="err"></div>
 </div>
 <div id="app" class="hide"><div class="m" id="who"></div><div id="list"></div>
@@ -35,7 +35,8 @@ const COL="susi_results";
 const db=getFirestore(initializeApp(CFG));
 const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 let ref,apps=[],dirty=false,Y=0;
-getDoc(doc(db,"susi_config","current")).then(c=>{const d=c.exists()?c.data():{};Y=d.year||0;$("yr").textContent=Y?Y+"학년도":"";if(!Y||d.open===false){$("login").innerHTML="<div class=m>지금은 결과 입력 기간이 아니에요. 선생님 안내를 기다려 주세요.</div>"}}).catch(()=>{});
+let OPEN=false;
+const cfgP=getDoc(doc(db,"susi_config","current")).then(c=>{const d=c.exists()?c.data():{};Y=d.year||0;OPEN=!!Y&&d.open!==false;$("yr").textContent=Y?Y+"학년도":"";if(!Y||d.open===false){$("login").innerHTML="<div class=m>지금은 결과 입력 기간이 아니에요. 선생님 안내를 기다려 주세요.</div>"}}).catch(()=>{});
 const RS=["수능최저 미충족","점수 부족(경쟁 탈락)","결시·미응시","서류·자격 미달","기타"];
 const seg=(i,f,o,c)=>`<div class=seg>${o.map(([v,l])=>`<button data-i=${i} data-f=${f} data-v="${v}" class="${c===v?"on "+v:""}">${l}</button>`).join("")}</div>`;
 function mark(){dirty=true;$("st").textContent="저장하지 않은 변경사항이 있어요";}
@@ -63,12 +64,15 @@ $("list").addEventListener("click",e=>{
 $("list").addEventListener("change",e=>{const d=e.target.dataset;if(d.f==="rs"){apps[+d.i].rs=e.target.value;mark();render()}});
 $("list").addEventListener("input",e=>{const d=e.target.dataset;if(d.f&&["wn","rn","note"].includes(d.f)){apps[+d.i][d.f]=e.target.value;mark()}});
 $("go").onclick=async()=>{
- const id=$("sid").value.trim(),nm=$("nm").value.trim();$("e").textContent="";
- try{ref=doc(db,COL,Y+"-"+id+"-"+nm);const s=await getDoc(ref);
-  if(!s.exists()){$("e").textContent="학번과 이름을 다시 확인해 주세요.";return}
-  apps=s.data().apps||[];$("login").classList.add("hide");$("app").classList.remove("hide");$("bar").classList.remove("hide");
-  $("who").textContent=id+" "+nm+" · 지원 "+apps.length+"건";render();
+ await cfgP;if(!OPEN)return;
+ const code=$("code").value.trim().toUpperCase().replace(/[^A-Z0-9]/g,"");$("e").textContent="";
+ if(code.length<6){$("e").textContent="입력 코드를 정확히 넣어 주세요.";return}
+ try{ref=doc(db,COL,Y+"-"+code);const s=await getDoc(ref);
+  if(!s.exists()){$("e").textContent="코드를 다시 확인해 주세요.";return}
+  const d=s.data();apps=d.apps||[];$("login").classList.add("hide");$("app").classList.remove("hide");$("bar").classList.remove("hide");
+  $("who").textContent=d.id+" "+d.name+" · 지원 "+apps.length+"건";render();
  }catch(x){$("e").textContent="접속 오류: "+x.message}};
+cfgP.then(()=>{const c=new URLSearchParams(location.search).get("c");if(c&&OPEN){$("code").value=c;$("go").click()}});
 $("add").onclick=()=>{const u=$("au").value.trim();if(!u)return;
  apps.push({k:"c"+Date.now(),seq:1000+apps.length,univ:u,track:$("at").value.trim(),major:$("am").value.trim(),type:"",d1:"",d2:"",s1:"",fin:"",wn:"",rs:"",rn:"",reg:"",note:"",cu:true});
  ["au","at","am"].forEach(x=>$(x).value="");mark();render()};
