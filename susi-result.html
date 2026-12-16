@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>수시 결과 입력</title>
+<style>
+:root{--bg:#f5f6fa;--c:#fff;--t:#1d2433;--m:#6b7385;--b:#dde1ea;--p:#3b5bdb}
+@media(prefers-color-scheme:dark){:root{--bg:#14171f;--c:#1e232e;--t:#e8ebf2;--m:#98a0b3;--b:#323a4a;--p:#7c96ff}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--t)}
+main{max-width:640px;margin:0 auto;padding:16px 14px 90px}h1{font-size:20px;margin:8px 0 4px}.m{color:var(--m);font-size:13px}
+.card{background:var(--c);border:1px solid var(--b);border-radius:12px;padding:14px;margin:12px 0}
+input,select,textarea{width:100%;padding:9px;border:1px solid var(--b);border-radius:8px;background:var(--bg);color:var(--t);font:inherit;margin:4px 0}
+.btn{background:var(--p);color:#fff;border:0;border-radius:8px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer}
+.seg{display:flex;gap:6px;margin:4px 0 10px}.seg button{flex:1;padding:8px 2px;border:1px solid var(--b);border-radius:8px;background:var(--bg);color:var(--t);font:inherit;cursor:pointer}
+.seg .on{color:#fff;border-color:transparent;background:var(--m)}.seg .on.pass,.seg .on.yes{background:#2f9e44}.seg .on.fail,.seg .on.no{background:#e03131}.seg .on.wait{background:#f08c00}
+.l{font-size:12px;color:var(--m);margin-top:6px}h3{margin:0;font-size:16px}.tag{font-size:12px;background:var(--bg);border:1px solid var(--b);border-radius:6px;padding:1px 6px;margin-right:4px}
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--c);border-top:1px solid var(--b);padding:10px 14px;display:flex;gap:10px;align-items:center;justify-content:center}
+.err{color:#e03131;font-size:13px}.hide{display:none}a.del{color:#e03131;font-size:12px;cursor:pointer;float:right}
+</style></head><body><main>
+<h1>📋 수시 결과 입력 <span id="yr" class="m"></span></h1>
+<div id="login" class="card">
+ <div class="m">학번과 이름을 입력하면 내 지원 목록이 나와요.</div>
+ <input id="sid" inputmode="numeric" placeholder="학번 (예: 30501)"><input id="nm" placeholder="이름">
+ <button class="btn" id="go" style="width:100%;margin-top:6px">내 지원 내역 보기</button><div id="e" class="err"></div>
+</div>
+<div id="app" class="hide"><div class="m" id="who"></div><div id="list"></div>
+ <details class="card"><summary>➕ 목록에 없는 지원 추가</summary>
+ <input id="au" placeholder="대학"><input id="at" placeholder="전형명"><input id="am" placeholder="모집단위(학과)">
+ <button class="btn" id="add">추가</button></details></div>
+</main>
+<div class="bar hide" id="bar"><span class="m" id="st">변경사항 없음</span><button class="btn" id="save">저장</button></div>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getFirestore,doc,getDoc,updateDoc,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+const CFG={apiKey:"AIzaSyDFGcLsVUPWrczjPyT4caEg1o7zdKGN-b8",authDomain:"my-counsel-9b532.firebaseapp.com",projectId:"my-counsel-9b532",appId:"1:51705550332:web:67766fdeb1214524190e79"};
+const COL="susi_results";
+const db=getFirestore(initializeApp(CFG));
+const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let ref,apps=[],dirty=false,Y=0;
+getDoc(doc(db,"susi_config","current")).then(c=>{const d=c.exists()?c.data():{};Y=d.year||0;$("yr").textContent=Y?Y+"학년도":"";if(!Y||d.open===false){$("login").innerHTML="<div class=m>지금은 결과 입력 기간이 아니에요. 선생님 안내를 기다려 주세요.</div>"}}).catch(()=>{});
+const RS=["수능최저 미충족","점수 부족(경쟁 탈락)","결시·미응시","서류·자격 미달","기타"];
+const seg=(i,f,o,c)=>`<div class=seg>${o.map(([v,l])=>`<button data-i=${i} data-f=${f} data-v="${v}" class="${c===v?"on "+v:""}">${l}</button>`).join("")}</div>`;
+function mark(){dirty=true;$("st").textContent="저장하지 않은 변경사항이 있어요";}
+function render(){
+ $("list").innerHTML=apps.map((a,i)=>{
+  const f1=a.s1==="fail",bad=f1||a.fin==="fail";
+  return `<div class=card>${a.cu?`<a class=del data-del=${i}>삭제</a>`:""}<h3>${esc(a.univ)}</h3>
+  <div class=m>${esc(a.track)} · ${esc(a.major)}</div>
+  <div style="margin:4px 0">${a.type?`<span class=tag>${esc(a.type)}</span>`:""}${a.d1?`<span class=tag>1단계 발표 ${esc(a.d1)}</span>`:""}${a.d2?`<span class=tag>최종 발표 ${esc(a.d2)}</span>`:""}</div>
+  ${a.d1?`<div class=l>1단계 결과</div>`+seg(i,"s1",[["","미발표"],["pass","합격"],["fail","불합격"]],a.s1):""}
+  ${f1?"":`<div class=l>최종 결과</div>`+seg(i,"fin",[["","미발표"],["pass","합격"],["fail","불합격"],["wait","예비"]],a.fin)}
+  ${a.fin==="wait"&&!f1?`<input type=number min=1 data-i=${i} data-f=wn value="${esc(a.wn)}" placeholder="예비 번호 (숫자만)">`:""}
+  ${bad?`<div class=l>불합격 사유</div><select data-i=${i} data-f=rs><option value="">선택</option>${RS.map(r=>`<option ${a.rs===r?"selected":""}>${r}</option>`).join("")}</select>
+   ${a.rs==="기타"?`<input data-i=${i} data-f=rn value="${esc(a.rn)}" placeholder="사유 직접 입력">`:""}`:""}
+  ${a.fin==="pass"&&!f1?`<div class=l>최종 등록 여부</div>`+seg(i,"reg",[["","미정"],["yes","등록"],["no","미등록"]],a.reg):""}
+  <div class=l>비고 (합격에 영향을 준 내용 등, 선택)</div><textarea rows=2 data-i=${i} data-f=note>${esc(a.note)}</textarea></div>`}).join("");
+}
+$("list").addEventListener("click",e=>{
+ const d=e.target.dataset;
+ if(d.del!==undefined){if(confirm("이 지원 내역을 삭제할까요?")){apps.splice(+d.del,1);mark();render();}return}
+ if(!d.f)return;const a=apps[+d.i];a[d.f]=d.v;
+ if(d.f==="s1"){if(d.v==="fail")a.fin="fail";else if(a.fin==="fail")a.fin=""}
+ if(d.f==="fin"&&d.v!=="wait")a.wn="";if(d.f==="fin"&&d.v!=="pass")a.reg="";
+ mark();render()});
+$("list").addEventListener("change",e=>{const d=e.target.dataset;if(d.f==="rs"){apps[+d.i].rs=e.target.value;mark();render()}});
+$("list").addEventListener("input",e=>{const d=e.target.dataset;if(d.f&&["wn","rn","note"].includes(d.f)){apps[+d.i][d.f]=e.target.value;mark()}});
+$("go").onclick=async()=>{
+ const id=$("sid").value.trim(),nm=$("nm").value.trim();$("e").textContent="";
+ try{ref=doc(db,COL,Y+"-"+id+"-"+nm);const s=await getDoc(ref);
+  if(!s.exists()){$("e").textContent="학번과 이름을 다시 확인해 주세요.";return}
+  apps=s.data().apps||[];$("login").classList.add("hide");$("app").classList.remove("hide");$("bar").classList.remove("hide");
+  $("who").textContent=id+" "+nm+" · 지원 "+apps.length+"건";render();
+ }catch(x){$("e").textContent="접속 오류: "+x.message}};
+$("add").onclick=()=>{const u=$("au").value.trim();if(!u)return;
+ apps.push({k:"c"+Date.now(),seq:1000+apps.length,univ:u,track:$("at").value.trim(),major:$("am").value.trim(),type:"",d1:"",d2:"",s1:"",fin:"",wn:"",rs:"",rn:"",reg:"",note:"",cu:true});
+ ["au","at","am"].forEach(x=>$(x).value="");mark();render()};
+$("save").onclick=async()=>{
+ const miss=apps.findIndex(a=>a.fin==="wait"&&!a.wn);if(miss>=0){alert("예비 번호를 입력해 주세요: "+apps[miss].univ);return}
+ try{await updateDoc(ref,{apps,touched:true,updatedAt:serverTimestamp()});dirty=false;$("st").textContent="✅ 저장되었어요";}
+ catch(x){alert("저장 실패: "+x.message)}};
+addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+</script></body></html>
