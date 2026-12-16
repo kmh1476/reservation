@@ -3,7 +3,7 @@
 //      <script type="module" src="script.js">로 바꾸면 Electron(file://) 로컬 실행 시
 //      크로미움 CORS 정책 때문에 로드가 차단될 수 있습니다.
 let initializeApp;
-let getFirestore, collection, onSnapshot, addDoc, deleteDoc, updateDoc, doc, setDoc, getDoc, writeBatch, getDocs, query, where;
+let getFirestore, collection, onSnapshot, addDoc, deleteDoc, updateDoc, doc, setDoc, getDoc, writeBatch, getDocs, query, where, serverTimestamp;
 let signOut, getAuth, signInAnonymously, onAuthStateChanged;
 
 (async function () {
@@ -12,7 +12,7 @@ let signOut, getAuth, signInAnonymously, onAuthStateChanged;
   const authMod = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js");
 
   ({ initializeApp } = appMod);
-  ({ getFirestore, collection, onSnapshot, addDoc, deleteDoc, updateDoc, doc, setDoc, getDoc, writeBatch, getDocs, query, where } = fsMod);
+  ({ getFirestore, collection, onSnapshot, addDoc, deleteDoc, updateDoc, doc, setDoc, getDoc, writeBatch, getDocs, query, where, serverTimestamp } = fsMod);
   ({ signOut, getAuth, signInAnonymously, onAuthStateChanged } = authMod);
 
 
@@ -110,7 +110,6 @@ console.log("🔥 파이어베이스(App, Auth, DB) 거실에 등록 완료!");
 // ── 🔒 익명 인증: Cloud Functions(젬즈 AI 대리 호출) 인증용 ──
 // AI 호출은 더 이상 브라우저에서 API 키를 직접 들고 하지 않고,
 // Firebase Auth로 발급받은 ID 토큰을 들고 Cloud Functions를 거쳐서 호출합니다.
-// (키 자체는 서버에만 존재 → GitHub에 코드가 공개돼도 키는 노출되지 않음)
 window._gemsAuthReady = new Promise((resolve) => {
   onAuthStateChanged(auth, (user) => {
     if (user) {
@@ -123,7 +122,6 @@ window._gemsAuthReady = new Promise((resolve) => {
   });
 });
 
-// Cloud Function 호출에 쓸 ID 토큰을 가져오는 헬퍼
 window.getGemsIdToken = async function () {
   await window._gemsAuthReady;
   if (!auth.currentUser) {
@@ -153,12 +151,10 @@ let memos = [];
 window.NEIS_API_KEY = "";
 // 🔒 Gemini(GEMS) API 키는 이제 Firestore에서 읽어오지 않습니다.
 // Cloud Functions(gemsGenerateContent / gemsUploadFile)가 서버 쪽 비밀(Secret)로만
-// 갖고 있고, 브라우저에는 절대 내려오지 않습니다. Firestore config/apiKeys 문서에서
-// GEMINI 필드는 지워도 됩니다 (더 이상 쓰이지 않음).
+// 갖고 있고, 브라우저에는 절대 내려오지 않습니다.
 async function loadApiKeys() {
   try {
     // 🔒 익명 인증이 끝날 때까지 기다린 뒤에 Firestore를 읽습니다.
-    // (인증 전에 읽으려고 하면 규칙에 막혀 permission-denied가 납니다)
     await window._gemsAuthReady;
 
     // 1. Firestore에서 문서 가져오기
@@ -167,13 +163,11 @@ async function loadApiKeys() {
 
     if (docSnap.exists()) {
       const data = docSnap.data();
-      
-      // 🔥 [디버깅] 파이어베이스에서 실제로 들고 온 필드명 눈으로 확인하기
 
       // 2. NEIS 키 매칭 (대소문자 방어)
       window.NEIS_API_KEY = data['NEIS:'] || data.NEIS || "";
 if (window.NEIS_API_KEY) window.NEIS_API_KEY = window.NEIS_API_KEY.trim();
-      
+
       console.log("🔒 API Keys 로드 완료");
 
       // 4. 키 주입 성공 후 급식/학사일정 함수 안전하게 호출
@@ -746,6 +740,10 @@ async function initApp() {
 window.switchTab = function(tab) {
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab===tab));
   document.querySelectorAll('.tab-content').forEach(c => c.classList.toggle('active', c.id==='tab-'+tab));
+  // 🖨️ 조퇴증 발급 탭을 열 때마다 현재 반의 학생 명단을 새로 불러옵니다.
+  if (tab === 'leave' && typeof refreshLeaveStudentDropdown === 'function') refreshLeaveStudentDropdown();
+  // 🎓 수시 결과 탭을 열 때마다 최신 결과를 불러옵니다.
+  if (tab === 'susi' && window.SusiTab) window.SusiTab.open();
 };
 document.querySelectorAll('.tab-btn').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
 
@@ -1324,6 +1322,9 @@ function selectStudent(id, name, number, classNum) {
   document.getElementById('selected-student-name').textContent = label;
   document.getElementById('record-date').value = todayStr();
   document.getElementById('record-content').value = '';
+
+  // 🚶 담임반 탭일 때만 조퇴 이력을 같이 보여줌 (학생별 통합 뷰)
+  renderStudentLeaveHistory(name);
   if (unsubscribeRecords) unsubscribeRecords();
   unsubscribeRecords = onSnapshot(collection(db, studentRecordsCol(currentClassTabId, id)), snap => {
     const box = document.getElementById('record-items');
@@ -1540,7 +1541,6 @@ async function initStickyNotes() {
   }
 
   // 🔒 익명 인증이 끝날 때까지 기다린 뒤 Firestore를 구독합니다.
-  // (인증 전에 구독하면 규칙에 막혀 permission-denied가 나고, 그 뒤로 복구가 안 됩니다)
   await window._gemsAuthReady;
 
   // Firestore 실시간 감시 시작
@@ -1689,8 +1689,6 @@ function makeElementDraggable(elmnt) {
 }
 
 // 6. 페이지 로드 완수 시 구동 시작
-// 🔧 [버그 수정] 예전엔 initStickyNotes()가 여기서 한 번, 아래(7번)에서 또 한 번
-// 총 두 번 호출돼서 실시간 리스너가 중복으로 붙고 있었습니다. 하나만 남깁니다.
 (() => {
   initStickyNotes();
 })(); // (defer 스크립트라 DOM은 이미 준비됨 — DOMContentLoaded 대기 제거)
@@ -1700,6 +1698,422 @@ function makeElementDraggable(elmnt) {
 window.addStickyNote = addStickyNote;
 window.deleteStickyNote = deleteStickyNote;
 window.updateStickyText = updateStickyText;
+
+// ─────────────────────────────────────────────────────────
+// 🖨️ 조퇴증(외출증) 발급 기능
+// 참고: 기존 "시트분리형 높이56mm 조퇴증 자동발급기" 엑셀 매크로를
+// 대시보드 안으로 옮긴 기능입니다. (발급입력 → 조퇴증양식 2연장 인쇄 → 조퇴대장 기록)
+// ─────────────────────────────────────────────────────────
+
+const LEAVE_REASONS = {
+  1: '준비물 구입',
+  2: '병원 치료',
+  3: '질병으로 인한 귀가',
+  4: '기타사유',
+};
+
+function leaveSlipsCol() { return 'leave_slips'; }
+
+// 사유 라디오 버튼 바꾸면 "기타사유 상세" 입력창 보이기/숨기기
+document.getElementById('leave-reason-group')?.addEventListener('change', (e) => {
+  if (e.target.name !== 'leave-reason') return;
+  document.getElementById('leave-reason-detail').style.display =
+    (e.target.value === '4') ? 'block' : 'none';
+});
+
+// 담임 성함 / 학년 / 반은 한 번 입력해두면 다음에도 기억하도록 localStorage에 저장
+const LEAVE_REMEMBER_FIELDS = [
+  { id: 'leave-teacher-name', key: 'hmm_leave_teacher_name' },
+  { id: 'leave-grade', key: 'hmm_leave_grade' },
+  { id: 'leave-class', key: 'hmm_leave_class' },
+];
+LEAVE_REMEMBER_FIELDS.forEach(({ id, key }) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const saved = localStorage.getItem(key);
+  if (saved) el.value = saved;
+  el.addEventListener('change', (e) => {
+    localStorage.setItem(key, e.target.value.trim());
+  });
+});
+
+// 🖨️ 프린터 선택 (Electron 앱에서만 가능 — 웹에서는 이 UI 자체를 숨김)
+(async function initLeavePrinterSelect() {
+  const row = document.getElementById('leave-printer-row');
+  const sel = document.getElementById('leave-printer-select');
+  if (!row || !sel) return;
+  if (!(window.electronAPI && window.electronAPI.getPrinters)) return; // 웹 버전은 여기서 종료
+
+  row.style.display = 'block';
+  try {
+    const printers = await window.electronAPI.getPrinters();
+    const saved = localStorage.getItem('hmm_leave_printer_name') || '';
+    printers.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.name;
+      opt.textContent = p.name + (p.isDefault ? ' (기본)' : '');
+      sel.appendChild(opt);
+    });
+    if (saved && printers.some(p => p.name === saved)) {
+      sel.value = saved;
+    }
+  } catch (e) {
+    console.error('프린터 목록을 불러오지 못했습니다:', e);
+  }
+})();
+document.getElementById('leave-printer-select')?.addEventListener('change', (e) => {
+  localStorage.setItem('hmm_leave_printer_name', e.target.value);
+});
+
+// 조퇴증 발급 탭을 열 때, 현재 선택된 반의 학생 명단으로 드롭다운을 채웁니다.
+async function refreshLeaveStudentDropdown() {
+  const sel = document.getElementById('leave-student-select');
+  const tabLabelEl = document.getElementById('leave-current-tab-label');
+  if (!sel) return;
+
+  const tabLabel = classTabs.find(t => t.id === currentClassTabId)?.label || currentClassTabId;
+  if (tabLabelEl) tabLabelEl.textContent = tabLabel;
+
+  sel.innerHTML = '<option value="">-- 불러오는 중... --</option>';
+  try {
+    const snap = await getDocs(collection(db, studentsCol(currentClassTabId)));
+    const list = [];
+    snap.forEach(d => list.push({ id: d.id, ...d.data() }));
+    list.sort((a, b) => (a.classNum || 0) - (b.classNum || 0) || (a.number || 0) - (b.number || 0));
+
+    sel.innerHTML = '<option value="">-- 학생을 선택하세요 --</option>';
+    list.forEach(s => {
+      const label = s.classNum ? `${s.classNum}/${String(s.number).padStart(2,'0')} ${s.name}` : `${String(s.number).padStart(2,'0')}번 ${s.name}`;
+      const opt = document.createElement('option');
+      opt.value = s.id;
+      opt.textContent = label;
+      opt.dataset.number = s.number || '';
+      opt.dataset.name = s.name || '';
+      opt.dataset.classNum = s.classNum || '';
+      sel.appendChild(opt);
+    });
+    if (!list.length) sel.innerHTML = '<option value="">(등록된 학생 없음 - 학생 기록 관리 탭에서 명렬 등록)</option>';
+  } catch (e) {
+    sel.innerHTML = '<option value="">불러오기 실패</option>';
+  }
+}
+
+// 학생을 드롭다운에서 선택하면 번호/이름/반을 자동으로 채워줍니다.
+document.getElementById('leave-student-select')?.addEventListener('change', (e) => {
+  const opt = e.target.selectedOptions[0];
+  if (!opt || !opt.value) return;
+  document.getElementById('leave-number').value = opt.dataset.number || '';
+  document.getElementById('leave-name').value = opt.dataset.name || '';
+  if (opt.dataset.classNum) document.getElementById('leave-class').value = opt.dataset.classNum;
+});
+
+// 조퇴증 슬립(2연장) HTML 생성 — 왼쪽 "출석부 확인용" / 오른쪽 "본인 보관용"
+function buildLeaveSlipHtml(data) {
+  const now = new Date();
+  const dateLine = `${now.getFullYear()}년&nbsp;&nbsp;&nbsp;${now.getMonth() + 1}월&nbsp;&nbsp;&nbsp;${now.getDate()}일&nbsp;&nbsp;&nbsp;&nbsp;${data.startPeriod}교시&nbsp;&nbsp;~&nbsp;&nbsp;${data.endPeriod || ''}교시`;
+
+  // 1~3번: 왼쪽 라벨을 고정폭 컬럼으로 만들어 괄호 시작 위치를 나란히 맞춤
+  // 4번(기타사유): 괄호를 열고 남은 공간을 끝까지 채운 뒤 맨 끝에서 닫음 (실제 학교 양식과 동일)
+  const reasonLines = Object.entries(LEAVE_REASONS).map(([key, label]) => {
+    const checked = String(data.reasonType) === key;
+    const mark = checked ? 'V' : '&nbsp;';
+    if (key === '4') {
+      const detailText = (checked && data.reasonDetail) ? data.reasonDetail : '';
+      return `<div class="leave-reason-row leave-reason-row-wide"><span>${key}. ${label}(</span><span class="leave-reason-detail">${detailText}</span><span>)</span></div>`;
+    }
+    return `<div class="leave-reason-row"><span class="leave-reason-label">${key}. ${label}</span><span>(&nbsp;&nbsp;${mark}&nbsp;&nbsp;)</span></div>`;
+  }).join('');
+
+  const oneCopy = (labelSuffix) => `
+    <div class="leave-slip-copy">
+      <div class="leave-slip-title">외출 · 조퇴 허가증(${labelSuffix})</div>
+      <div class="leave-slip-who">제&nbsp;&nbsp;${data.grade}학년&nbsp;&nbsp;${data.classNum}반&nbsp;&nbsp;${data.number}번&nbsp;&nbsp;&nbsp;이름 : ${data.name}</div>
+      ${reasonLines}
+      <div class="leave-slip-date">${dateLine}</div>
+      <div class="leave-slip-teacher">
+        <div class="leave-slip-teacher-label">담임<br>(학년부장)</div>
+        <div class="leave-slip-teacher-name">${data.teacherName} (인)</div>
+      </div>
+    </div>
+  `;
+
+  return `<div class="leave-slip-copy-pair">${oneCopy('출석부 확인용')}${oneCopy('본인 보관용')}</div>`;
+}
+
+// S1 블루투스 프린터로 인쇄할지 여부 (s1-printer.js가 로드됐고, 체크박스가 켜져 있고, 브라우저가 지원할 때)
+function shouldUseS1() {
+  return !!(window.S1Printer && window.S1Printer.supported() && window.S1Printer.isEnabled());
+}
+
+// 발급 및 인쇄 버튼
+window.issueLeaveSlip = async function () {
+  const grade = document.getElementById('leave-grade').value.trim();
+  const classNum = document.getElementById('leave-class').value.trim();
+  const studentSel = document.getElementById('leave-student-select');
+  const number = document.getElementById('leave-number').value.trim();
+  const name = document.getElementById('leave-name').value.trim();
+  const reasonType = document.querySelector('input[name="leave-reason"]:checked')?.value;
+  const reasonDetail = document.getElementById('leave-reason-detail').value.trim();
+  const startPeriod = document.getElementById('leave-start-period').value.trim();
+  const endPeriod = document.getElementById('leave-end-period').value.trim();
+  const teacherName = document.getElementById('leave-teacher-name').value.trim();
+
+  if (!grade || !classNum) {
+    alert('학년/반을 입력해주세요.');
+    return;
+  }
+  if (!number || !name) {
+    alert('번호와 이름을 입력해주세요. (명단에서 선택하거나 직접 입력할 수 있어요)');
+    return;
+  }
+  if (!reasonType) {
+    alert('사유 구분을 선택해주세요.');
+    return;
+  }
+  if (reasonType === '4' && !reasonDetail) {
+    alert('기타사유를 선택하셨다면 상세 사유를 입력해주세요.');
+    return;
+  }
+  if (!startPeriod) {
+    alert('시작 교시를 입력해주세요.');
+    return;
+  }
+  if (!teacherName) {
+    alert('담임(학년부장) 성함을 입력해주세요.');
+    return;
+  }
+
+  const data = { grade, classNum, number, name, reasonType, reasonDetail, startPeriod, endPeriod, teacherName };
+
+  // 1. 인쇄 — S1 블루투스 프린터(체크 시) → Electron(엑셀 원본 서식) → 웹용 HTML 인쇄 순서
+  if (shouldUseS1()) {
+    try {
+      // 처음 한 번은 기기 선택 창이 뜹니다. (이 함수는 버튼 클릭 직후에 실행되므로 브라우저가 허용해요)
+      await window.S1Printer.printLeaveSlip(data);
+    } catch (e) {
+      console.error('S1 인쇄 실패:', e);
+      alert('S1 프린터로 인쇄하지 못했어요.<br><br>' + String(window.S1Printer.friendlyError(e)).replace(/\n/g, '<br>') +
+        '<br><br>(발급 기록은 저장하지 않았어요. 연결을 확인하고 다시 눌러 주세요.)');
+      return;
+    }
+  } else if (window.electronAPI && window.electronAPI.printLeaveSlip) {
+    try {
+      await window.electronAPI.printLeaveSlip({
+        grade, classNum, number, name,
+        reasonFullLabel: `${reasonType}. ${LEAVE_REASONS[reasonType]}`,
+        reasonDetail, startPeriod, endPeriod,
+        printerName: document.getElementById('leave-printer-select')?.value || '',
+      });
+    } catch (e) {
+      console.error('엑셀 인쇄 실패, HTML 인쇄로 대체합니다:', e);
+      alert('엑셀로 인쇄하는 데 실패해서, 임시 양식으로 대신 인쇄합니다.\n(엑셀 설치 여부나 템플릿 파일 위치를 확인해 주세요)\n\n오류: ' + e.message);
+      document.getElementById('leave-slip-print-area').innerHTML = buildLeaveSlipHtml(data);
+      window.print();
+    }
+  } else {
+    // 웹 버전(GitHub Pages) — Excel COM을 쓸 수 없으니 기존 HTML/CSS 양식으로 인쇄
+    document.getElementById('leave-slip-print-area').innerHTML = buildLeaveSlipHtml(data);
+    window.print();
+  }
+
+  // 2. 조퇴대장(발급 기록)에 저장
+  try {
+    await addDoc(collection(db, leaveSlipsCol()), { ...data, createdAt: serverTimestamp ? serverTimestamp() : new Date() });
+  } catch (e) {
+    console.error('조퇴대장 기록 실패:', e);
+    alert('인쇄는 되었지만, 발급 기록 저장에는 실패했습니다: ' + e.message);
+  }
+};
+
+// 조퇴대장(발급 기록) 실시간 목록
+// 📊 조퇴대장 통계 — 학생별 횟수, 사유별 분포, 이번 달 건수
+window.toggleLeaveStats = function () {
+  const panel = document.getElementById('leave-stats-panel');
+  const btn = document.getElementById('leave-stats-toggle-btn');
+  const showing = panel.style.display !== 'none';
+  if (showing) {
+    panel.style.display = 'none';
+    btn.textContent = '📊 통계 보기';
+    return;
+  }
+  panel.style.display = 'block';
+  btn.textContent = '📊 통계 숨기기';
+  renderLeaveStats();
+};
+
+function renderLeaveStats() {
+  const panel = document.getElementById('leave-stats-panel');
+  const list = window._leaveLogCache || [];
+  if (!list.length) {
+    panel.innerHTML = '통계를 낼 발급 기록이 없습니다.';
+    return;
+  }
+
+  const now = new Date();
+  const thisMonthCount = list.filter(item => {
+    const dt = item.createdAt?.seconds ? new Date(item.createdAt.seconds * 1000) : null;
+    return dt && dt.getFullYear() === now.getFullYear() && dt.getMonth() === now.getMonth();
+  }).length;
+
+  // 학생별 횟수 (이름+학년+반+번호 기준으로 묶어서, 동명이인이 섞이지 않게)
+  const byStudent = {};
+  list.forEach(item => {
+    const key = `${item.grade}-${item.classNum}-${item.number}-${item.name}`;
+    byStudent[key] = (byStudent[key] || 0) + 1;
+  });
+  const studentRanking = Object.entries(byStudent)
+    .map(([key, count]) => {
+      const [grade, classNum, number, name] = key.split('-');
+      return { grade, classNum, number, name, count };
+    })
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 10); // 상위 10명만
+
+  // 사유별 분포
+  const byReason = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  list.forEach(item => { if (byReason[item.reasonType] !== undefined) byReason[item.reasonType]++; });
+
+  panel.innerHTML = `
+    <div style="margin-bottom:8px;"><strong>전체 발급:</strong> ${list.length}건 　 <strong>이번 달:</strong> ${thisMonthCount}건</div>
+    <div style="margin-bottom:8px;">
+      <strong>사유별 분포:</strong>
+      ${Object.entries(LEAVE_REASONS).map(([k, label]) => `${label} ${byReason[k]}건`).join(' 　 ')}
+    </div>
+    <div>
+      <strong>학생별 횟수 (상위 10명)</strong>
+      <div style="margin-top:4px;">
+        ${studentRanking.map(s => `<div style="display:flex; justify-content:space-between; padding:2px 0;"><span>${s.grade}-${s.classNum}-${s.number} ${s.name}</span><span>${s.count}회</span></div>`).join('')}
+      </div>
+    </div>
+  `;
+}
+
+// 🚶 학생별 통합 뷰 — 담임반 탭에서 학생을 선택하면 그 학생의 조퇴/외출 이력을 보여줌
+// (다른 반 탭에서는 굳이 안 보여줌 — 담임반 학생만 관리 목적)
+function renderStudentLeaveHistory(studentName) {
+  const box = document.getElementById('student-leave-history-box');
+  const itemsEl = document.getElementById('student-leave-history-items');
+  if (!box || !itemsEl) return;
+
+  if (currentClassTabId !== 'homeroom') {
+    box.style.display = 'none';
+    return;
+  }
+
+  const list = (window._leaveLogCache || []).filter(item => item.name === studentName);
+  box.style.display = 'block';
+
+  if (!list.length) {
+    itemsEl.innerHTML = '조퇴/외출 이력이 없습니다.';
+    return;
+  }
+
+  list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+  itemsEl.innerHTML = list.map(item => {
+    const dt = item.createdAt?.seconds ? new Date(item.createdAt.seconds * 1000) : null;
+    const dtStr = dt ? `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}` : '';
+    const reasonLabel = LEAVE_REASONS[item.reasonType] || '';
+    return `<div style="padding:3px 0; border-bottom:1px dashed var(--border);">${dtStr} · ${reasonLabel}${item.reasonType==='4' && item.reasonDetail ? '('+item.reasonDetail+')' : ''} · ${item.startPeriod}교시${item.endPeriod ? '~'+item.endPeriod+'교시' : ''}</div>`;
+  }).join('') + `<div style="margin-top:6px; font-weight:600;">총 ${list.length}회</div>`;
+}
+
+function subscribeLeaveLog() {
+  const container = document.getElementById('leave-log-items');
+  if (!container) return;
+  onSnapshot(collection(db, leaveSlipsCol()), (snap) => {
+    const list = [];
+    snap.forEach(d => list.push({ id: d.id, ...d.data() }));
+    list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+
+    window._leaveLogCache = list; // 엑셀 다운로드용으로 보관
+
+    // 지금 학생별 통합 뷰가 열려 있다면, 새로 발급된 조퇴증도 바로 반영
+    if (currentStudentName && document.getElementById('record-main-panel').style.display !== 'none') {
+      renderStudentLeaveHistory(currentStudentName);
+    }
+    // 통계 패널이 열려 있으면 그것도 실시간 갱신
+    if (document.getElementById('leave-stats-panel').style.display !== 'none') {
+      renderLeaveStats();
+    }
+
+    if (!list.length) {
+      container.innerHTML = '<div class="memo-empty">발급된 조퇴증이 없습니다.</div>';
+      return;
+    }
+    container.innerHTML = '';
+    list.forEach(item => {
+      const dt = item.createdAt?.seconds ? new Date(item.createdAt.seconds * 1000) : null;
+      const dtStr = dt ? `${dt.getMonth()+1}/${dt.getDate()} ${String(dt.getHours()).padStart(2,'0')}:${String(dt.getMinutes()).padStart(2,'0')}` : '';
+      const reasonLabel = LEAVE_REASONS[item.reasonType] || '';
+      const div = document.createElement('div');
+      div.className = 'leave-log-item';
+      div.innerHTML = `
+        <div class="leave-log-top">
+          <strong>${item.grade}-${item.classNum}-${item.number} ${item.name}</strong>
+          <span>
+            <button class="leave-reprint-btn" title="다시 인쇄">🖨️</button>
+            <button class="leave-delete-btn" title="기록 삭제">✕</button>
+          </span>
+        </div>
+        <div class="leave-log-meta">${dtStr} · ${reasonLabel}${item.reasonType==='4' && item.reasonDetail ? '('+item.reasonDetail+')' : ''} · ${item.startPeriod}교시${item.endPeriod ? '~'+item.endPeriod+'교시' : ''}</div>
+      `;
+      div.querySelector('.leave-reprint-btn').addEventListener('click', async () => {
+        if (shouldUseS1()) {
+          try {
+            await window.S1Printer.printLeaveSlip(item);
+          } catch (e) {
+            console.error('S1 재인쇄 실패:', e);
+            alert('S1 프린터로 인쇄하지 못했어요.<br><br>' + String(window.S1Printer.friendlyError(e)).replace(/\n/g, '<br>'));
+          }
+          return;
+        }
+        document.getElementById('leave-slip-print-area').innerHTML = buildLeaveSlipHtml(item);
+        window.print();
+      });
+      div.querySelector('.leave-delete-btn').addEventListener('click', async () => {
+        if (!(await customConfirm('이 발급 기록을 삭제할까요?'))) return;
+        try { await deleteDoc(doc(db, leaveSlipsCol(), item.id)); }
+        catch (e) { alert('삭제 실패: ' + e.message); }
+      });
+      container.appendChild(div);
+    });
+  });
+}
+
+// 조퇴대장 엑셀 다운로드
+window.downloadLeaveLogExcel = function () {
+  const list = window._leaveLogCache || [];
+  if (!list.length) { alert('다운로드할 발급 기록이 없습니다.'); return; }
+
+  const header = ['연번', '발급일시', '학년', '반', '번호', '이름', '사유 구분', '기타 상세사유', '시작 교시', '종료 교시'];
+  const aoa = [header];
+  // 오래된 순으로(연번 1부터) 정렬해서 출력
+  const sorted = [...list].sort((a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
+  sorted.forEach((item, idx) => {
+    const dt = item.createdAt?.seconds ? new Date(item.createdAt.seconds * 1000) : null;
+    const dtStr = dt ? `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')} ${String(dt.getHours()).padStart(2,'0')}:${String(dt.getMinutes()).padStart(2,'0')}` : '';
+    aoa.push([
+      idx + 1, dtStr, item.grade, item.classNum, item.number, item.name,
+      LEAVE_REASONS[item.reasonType] || '', item.reasonDetail || '',
+      item.startPeriod, item.endPeriod || ''
+    ]);
+  });
+
+  const worksheet = XLSX.utils.aoa_to_sheet(aoa);
+  worksheet['!cols'] = [
+    { wch: 6 }, { wch: 16 }, { wch: 5 }, { wch: 5 }, { wch: 5 }, { wch: 10 },
+    { wch: 16 }, { wch: 20 }, { wch: 9 }, { wch: 9 }
+  ];
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, '조퇴대장');
+  XLSX.writeFile(workbook, `조퇴대장_${todayStr()}.xlsx`);
+};
+
+// 🔒 익명 인증이 끝난 뒤에 조퇴대장 구독을 시작합니다.
+window._gemsAuthReady.then(() => { subscribeLeaveLog(); });
+
+
+// (initStickyNotes()는 위쪽에서 이미 한 번 호출했으므로 여기선 중복 호출하지 않습니다)
 
 // ─────────────────────────────────────────────────────────
 // 📌 ⚡ 퀵 키워드 자동 입력 및 Firestore 관리 로직
@@ -1732,9 +2146,9 @@ function initQuickKeywords() {
 
   // 🔒 익명 인증이 끝날 때까지 기다린 뒤 Firestore를 구독합니다.
   window._gemsAuthReady.then(() => {
-    // DB 실시간 감시
-    onSnapshot(kwDocRef, (docSnap) => {
-      let keywordsArray = defaultKeywords;
+  // DB 실시간 감시
+  onSnapshot(kwDocRef, (docSnap) => {
+    let keywordsArray = defaultKeywords;
 
     if (docSnap.exists()) {
       const data = docSnap.data();
@@ -2389,8 +2803,7 @@ const GEMS_REFERENCE_DATA = `
 // (Gemini API 키는 브라우저에 절대 내려오지 않고, 서버(Functions)에만 존재합니다)
 // ─────────────────────────────────────────────────────────
 
-// 🔧 배포 후 실제 Cloud Functions 리전/프로젝트ID에 맞게 확인하세요.
-//    firebase deploy 결과에 찍히는 Function URL을 그대로 넣으면 됩니다.
+// 🔧 배포된 Cloud Functions 프로젝트/리전
 const GEMS_FUNCTIONS_BASE = "https://asia-northeast3-my-counsel-9b532.cloudfunctions.net";
 
 let gemsController = null;
@@ -2601,7 +3014,6 @@ window.stopGemsEngine = function() {
         gemsController.abort();
     }
 }
-
 
 // ═══════════════════════════════════════════════════════════
 // 📋 상담 관리자 기능 (admin.html 통합)
