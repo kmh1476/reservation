@@ -54,6 +54,9 @@
   <button class="tab-btn active" data-tab="dashboard">🏠 대시보드</button>
   <button class="tab-btn" data-tab="counsel">📋 상담 관리자</button>
   <button class="tab-btn" data-tab="students">🧑‍🎓 학생 기록 관리</button>
+  <button class="tab-btn" data-tab="leave">🖨️ 조퇴증 발급</button>
+  <button class="tab-btn" data-tab="work">💼 업무</button>
+  <button class="tab-btn" data-tab="susi">🎓 수시 결과</button>
 </div>
 
 <div class="tab-content active" id="tab-dashboard" style="position: relative; min-height: calc(100vh - 120px);">
@@ -69,7 +72,9 @@
 
   <div class="dash-wrap">
     <div class="panel memo-panel">
-      <div class="panel-title">📝 업무 메모</div>
+      <div class="panel-title" style="display:flex; align-items:center; justify-content:space-between;">📝 업무 메모
+        <button type="button" id="s1-memo-btn" class="memo-add-btn" style="display:none; padding:3px 10px; font-size:0.75rem;" title="S1 프린터로 메모 인쇄">🖨️ 메모 인쇄</button>
+      </div>
       <div class="memo-input-row">
         <input class="memo-input" id="memo-input" placeholder="할 일 입력 후 Enter" onkeydown="if(event.key==='Enter')addMemo()">
         <button class="memo-add-btn" onclick="addMemo()">추가</button>
@@ -301,6 +306,12 @@
           📝 <span id="selected-student-name" style="color:var(--accent); font-weight:800;"></span> 관찰 기록장
         </div>
 
+        <!-- 🚶 조퇴 이력 (담임반 탭에서만 표시됨) -->
+        <div id="student-leave-history-box" style="display:none; margin-bottom:14px; padding:10px 12px; background:var(--paper); border:1.5px solid var(--border); border-radius:6px;">
+          <div style="font-size:0.85rem; font-weight:700; margin-bottom:6px; color:var(--ink);">🚶 조퇴/외출 이력</div>
+          <div id="student-leave-history-items" style="font-size:0.8rem; color:var(--muted);"></div>
+        </div>
+
 <div class="record-input-form">
   <div style="display:flex; gap:8px; flex-wrap:wrap;">
     <input type="date" id="record-date" class="memo-input" style="flex:1; min-width:130px;">
@@ -337,6 +348,188 @@
     </div>
   </div>
 </div>
+</div>
+
+<!-- 🖨️ 조퇴증 발급 탭 -->
+<div class="tab-content" id="tab-leave">
+  <div class="student-wrap">
+    <!-- 왼쪽: 발급 입력 폼 -->
+    <div class="panel" style="display:flex; flex-direction:column; gap:10px;">
+      <div class="panel-title">🖨️ 조퇴증(외출증) 발급</div>
+
+      <div style="display:flex; gap:8px;">
+        <div style="flex:1;">
+          <label class="leave-label">학년</label>
+          <input type="number" id="leave-grade" class="memo-input" min="1" max="3" placeholder="예: 3">
+        </div>
+        <div style="flex:1;">
+          <label class="leave-label">반</label>
+          <input type="number" id="leave-class" class="memo-input" min="1" max="20" placeholder="예: 5">
+        </div>
+      </div>
+
+      <div>
+        <label class="leave-label">학생 선택 (현재 탭: <span id="leave-current-tab-label"></span>)</label>
+        <select id="leave-student-select" class="memo-input">
+          <option value="">-- 학생을 선택하세요 --</option>
+        </select>
+      </div>
+
+      <div style="display:flex; gap:8px;">
+        <div style="flex:1;">
+          <label class="leave-label">번호</label>
+          <input type="number" id="leave-number" class="memo-input" min="1" placeholder="번호">
+        </div>
+        <div style="flex:2;">
+          <label class="leave-label">이름</label>
+          <input type="text" id="leave-name" class="memo-input" placeholder="이름">
+        </div>
+      </div>
+
+      <div>
+        <label class="leave-label">사유 구분</label>
+        <div class="leave-reason-group" id="leave-reason-group">
+          <label class="leave-radio-item"><input type="radio" name="leave-reason" value="1"> 1. 준비물 구입</label>
+          <label class="leave-radio-item"><input type="radio" name="leave-reason" value="2"> 2. 병원 치료</label>
+          <label class="leave-radio-item"><input type="radio" name="leave-reason" value="3" checked> 3. 질병으로 인한 귀가</label>
+          <label class="leave-radio-item"><input type="radio" name="leave-reason" value="4"> 4. 기타사유</label>
+        </div>
+        <input type="text" id="leave-reason-detail" class="memo-input" placeholder="기타 사유 상세 (4번 선택 시 입력)" style="display:none; margin-top:6px;">
+      </div>
+
+      <div style="display:flex; gap:8px;">
+        <div style="flex:1;">
+          <label class="leave-label">시작 교시</label>
+          <input type="number" id="leave-start-period" class="memo-input" min="1" max="9" placeholder="예: 5">
+        </div>
+        <div style="flex:1;">
+          <label class="leave-label">종료 교시 (선택)</label>
+          <input type="number" id="leave-end-period" class="memo-input" min="1" max="9" placeholder="비워도 됨">
+        </div>
+      </div>
+
+      <div>
+        <label class="leave-label">담임(학년부장) 성함</label>
+        <input type="text" id="leave-teacher-name" class="memo-input" placeholder="예: 김명흠">
+      </div>
+
+      <div id="leave-printer-row" style="display:none;">
+        <label class="leave-label">🖨️ 인쇄할 프린터 (선택 시 계속 기억함)</label>
+        <select id="leave-printer-select" class="memo-input">
+          <option value="">-- 기본 프린터 사용 --</option>
+        </select>
+      </div>
+
+      <!-- 🔵 럭징글 S1 블루투스 프린터 (크롬/엣지에서만 보임) -->
+      <div id="s1-row" style="display:none; border:1.5px solid var(--border); border-radius:6px; padding:10px 12px; background:var(--paper);">
+        <label class="leave-radio-item" style="font-weight:700;">
+          <input type="checkbox" id="s1-use"> 🔵 S1 블루투스 프린터로 인쇄
+        </label>
+        <div style="display:flex; gap:8px; align-items:center; margin-top:8px;">
+          <button type="button" class="memo-add-btn" id="s1-connect-btn" style="padding:6px 12px; font-size:0.8rem;">연결</button>
+          <span id="s1-status" style="font-size:0.8rem; color:var(--muted);">연결 안 됨</span>
+        </div>
+        <div style="font-size:0.72rem; color:var(--muted); margin-top:6px; line-height:1.5;">
+          체크해 두면 「발급 및 인쇄하기」가 S1로 바로 출력돼요. 처음 한 번은 기기 선택 창에서 <b>PPS1_…</b>을 골라주세요.<br>
+          폰의 Luck Jingle 앱이나 다른 프로그램이 S1에 연결 중이면 먼저 종료해 주세요.
+        </div>
+        <details style="margin-top:8px;">
+          <summary style="cursor:pointer; font-size:0.8rem; font-weight:600;">S1 인쇄 설정 · 미리보기</summary>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; font-size:0.78rem;">
+            <label id="s1-source-label" style="grid-column:1 / -1;">양식 출처
+              <select id="s1-source" class="memo-input">
+                <option value="builtin">내장 양식 (기본)</option>
+                <option value="excel">엑셀 양식 그대로 (앱 전용, 시험 중)</option>
+              </select>
+            </label>
+            <label style="grid-column:1 / -1;">전송 속도
+              <select id="s1-speed" class="memo-input">
+                <option value="safe">안전 (고정 속도, 항상 됨)</option>
+                <option value="flow">자동 (프린터 신호에 맞춤, 시험용)</option>
+              </select>
+            </label>
+            <label>출력 장수 (내장 양식용)
+              <select id="s1-parts" class="memo-input">
+                <option value="both">확인용 + 보관용 (2장)</option>
+                <option value="check">출석부 확인용만</option>
+                <option value="keep">본인 보관용만</option>
+              </select>
+            </label>
+            <label>글자 방향
+              <select id="s1-rotate" class="memo-input">
+                <option value="cw">돌려서 인쇄 — 시계 방향 (글씨 큼)</option>
+                <option value="ccw">돌려서 인쇄 — 반시계 방향</option>
+                <option value="none">돌리지 않고 인쇄 (글씨 작게, 시간 절반)</option>
+              </select>
+            </label>
+            <label>진하기
+              <select id="s1-density" class="memo-input">
+                <option value="default">프린터 기본값</option>
+                <option value="0">연하게</option>
+                <option value="1">보통</option>
+                <option value="2">진하게</option>
+              </select>
+            </label>
+            <label>프린터 폭(점) — S1은 384
+              <input type="number" id="s1-width" class="memo-input" min="200" max="384" step="8">
+            </label>
+            <label>인쇄 후 용지 이송(점)
+              <input type="number" id="s1-feed" class="memo-input" min="0" max="255">
+            </label>
+            <label>흑백 기준
+              <input type="number" id="s1-threshold" class="memo-input" min="1" max="254">
+            </label>
+            <label style="display:flex; align-items:flex-end; gap:6px;">
+              <input type="checkbox" id="s1-showall"> 모든 블루투스 기기 표시
+            </label>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:8px;">
+            <button type="button" class="memo-add-btn" id="s1-preview-btn" style="flex:1; padding:6px 10px; font-size:0.8rem;">미리보기</button>
+            <button type="button" class="memo-add-btn" id="s1-sample-btn" style="flex:1; padding:6px 10px; font-size:0.8rem;">지금 입력값으로 S1 시험 인쇄</button>
+          </div>
+          <div id="s1-preview"></div>
+        </details>
+      </div>
+
+      <button class="memo-add-btn" style="width:100%; padding:12px; font-size:0.95rem; background:var(--accent2);" onclick="issueLeaveSlip()">🖨️ 발급 및 인쇄하기</button>
+      <div style="font-size:0.75rem; color:var(--muted); text-align:center;">
+        인쇄 시 감열지(56mm) 라벨/영수증 프린터 기준으로 맞춰져 있어요.<br>
+        용지가 다르면 인쇄 미리보기에서 배율·용지 크기를 조정해 주세요.
+      </div>
+    </div>
+
+    <!-- 오른쪽: 조퇴대장(발급 기록) -->
+    <div style="display:flex; flex-direction:column; gap:12px;">
+      <div class="panel" style="flex:1; display:flex; flex-direction:column; min-height:0;">
+        <div class="panel-title" style="display:flex; justify-content:space-between; align-items:center;">
+          <span>📋 조퇴대장 (발급 기록)</span>
+          <span style="display:flex; gap:6px;">
+            <button class="memo-add-btn" style="background:#3b82f6; color:#fff; padding:4px 10px; font-size:0.75rem;" onclick="toggleLeaveStats()" id="leave-stats-toggle-btn">📊 통계 보기</button>
+            <button class="memo-add-btn" style="background:#e67e22; color:#fff; padding:4px 10px; font-size:0.75rem;" onclick="downloadLeaveLogExcel()">📥 엑셀 다운로드</button>
+          </span>
+        </div>
+        <div id="leave-stats-panel" style="display:none; margin-bottom:10px; padding:10px 12px; background:var(--paper); border:1.5px solid var(--border); border-radius:6px; font-size:0.8rem;"></div>
+        <div class="student-items" id="leave-log-items" style="max-height:calc(100vh - 220px); overflow-y:auto;">
+          <div class="memo-empty">발급된 조퇴증이 없습니다.</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- 💼 업무 탭 (결석계) : 내용은 absence.js 가 채웁니다 -->
+<div class="tab-content" id="tab-work">
+  <div id="abs-root"></div>
+</div>
+
+<!-- 🎓 수시 결과 탭 : 내용은 susi-tab.js 가 채웁니다 -->
+<div class="tab-content" id="tab-susi">
+  <div id="susi-root"></div>
+</div>
+
+<!-- 🖨️ 인쇄 전용 영역 (화면에는 안 보이고, 인쇄할 때만 나타남) -->
+<div id="leave-slip-print-area"></div>
 
 <!-- 비밀번호 변경 모달 -->
 <div class="pw-modal-overlay" id="pw-modal">
@@ -589,5 +782,8 @@
 </div>
 
 
+<script src="s1-printer.js" defer></script>
 <script src="script.js" defer></script>
+<script src="absence.js" defer></script>
+<script src="susi-tab.js" defer></script>
 </body>
