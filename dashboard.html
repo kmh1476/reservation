@@ -38,6 +38,7 @@
       <span class="p-highlight" id="p-text">조회 중..</span>
       <span class="p-timer" id="p-timer"></span>
     </div>
+    <button type="button" class="add-sticky-btn" id="add-sticky-btn" disabled title="현재 탭에 스티커 노트 추가">📌 스티커 노트 추가</button>
     <span class="topbar-clock" id="topbar-clock"></span>  
     <button onclick="openPwModal()" title="비밀번호 변경" style="background:none;border:none;color:#888;cursor:pointer;font-size:0.8rem;padding:2px 4px;line-height:1;" >🔑</button>
     <button onclick="openSettingsModal()" style="background:none; border:1px solid #555; color:#fff; cursor:pointer; padding:2px 6px; border-radius:3px; font-size:0.75rem;">설정</button>
@@ -66,7 +67,6 @@
       <div class="alert-title none" id="alert-title">오늘 예정된 상담이 없어요</div>
       <div class="alert-list none" id="alert-list">편안한 하루 되세요 😊</div>
     </div>
-    <button class="add-sticky-btn" onclick="addStickyNote()">📌 스티커 노트 추가</button>
     <button class="alert-open-btn" onclick="switchTab('counsel')">상담 관리 열기</button>
   </div>
 
@@ -81,7 +81,6 @@
       </div>
       <div class="memo-items" id="memo-items"></div>
     </div>
-<div id="sticky-notes-container"></div>
 
     <div class="panel cal-panel">
       <div class="panel-title">📆 학사 일정</div>
