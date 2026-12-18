@@ -13,11 +13,11 @@ input,select,textarea{width:100%;padding:9px;border:1px solid var(--b);border-ra
 .seg .on{color:#fff;border-color:transparent;background:var(--m)}.seg .on.pass,.seg .on.yes{background:#2f9e44}.seg .on.fail,.seg .on.no{background:#e03131}.seg .on.wait{background:#f08c00}
 .l{font-size:12px;color:var(--m);margin-top:6px}h3{margin:0;font-size:16px}.tag{font-size:12px;background:var(--bg);border:1px solid var(--b);border-radius:6px;padding:1px 6px;margin-right:4px}
 .bar{position:fixed;left:0;right:0;bottom:0;background:var(--c);border-top:1px solid var(--b);padding:10px 14px;display:flex;gap:10px;align-items:center;justify-content:center}
-.err{color:#e03131;font-size:13px}.hide{display:none}a.del{color:#e03131;font-size:12px;cursor:pointer;float:right}
+.err{color:#e03131;font-size:13px}.hide{display:none}a.del{color:#e03131;font-size:12px;cursor:pointer;float:right}a.ed{color:var(--p);font-size:13px;cursor:pointer;margin-left:6px}
 </style></head><body><main>
 <h1>📋 수시 결과 입력 <span id="yr" class="m"></span></h1>
 <div id="login" class="card">
- <div class="m">선생님이 개인별로 알려 준 <b>입력 코드</b>를 넣어 주세요. </div>
+ <div class="m">선생님이 개인별로 알려 준 <b>입력 코드</b>를 넣어 주세요.</div>
  <input id="code" autocapitalize="characters" autocomplete="off" maxlength="8" placeholder="입력 코드 (예: K7M3QX)" style="text-transform:uppercase;letter-spacing:2px">
  <button class="btn" id="go" style="width:100%;margin-top:6px">내 지원 내역 보기</button><div id="e" class="err"></div>
 </div>
@@ -34,7 +34,7 @@ const CFG={apiKey:"AIzaSyDFGcLsVUPWrczjPyT4caEg1o7zdKGN-b8",authDomain:"my-couns
 const COL="susi_results";
 const db=getFirestore(initializeApp(CFG));
 const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-let ref,apps=[],dirty=false,Y=0;
+let ref,apps=[],dirty=false,Y=0;const EO=new Set();
 let OPEN=false;
 const cfgP=getDoc(doc(db,"susi_config","current")).then(c=>{const d=c.exists()?c.data():{};Y=d.year||0;OPEN=!!Y&&d.open!==false;$("yr").textContent=Y?Y+"학년도":"";if(!Y||d.open===false){$("login").innerHTML="<div class=m>지금은 결과 입력 기간이 아니에요. 선생님 안내를 기다려 주세요.</div>"}}).catch(()=>{});
 const RS=["수능최저 미충족","점수 부족(경쟁 탈락)","결시·미응시","서류·자격 미달","기타"];
@@ -44,7 +44,8 @@ function render(){
  $("list").innerHTML=apps.map((a,i)=>{
   const f1=a.s1==="fail",bad=f1||a.fin==="fail";
   return `<div class=card>${a.cu?`<a class=del data-del=${i}>삭제</a>`:""}<h3>${esc(a.univ)}</h3>
-  <div class=m>${esc(a.track)} · ${esc(a.major)}</div>
+  <div class=m>${esc(a.track)} · ${esc(a.major)}${a.ed?" · <b>수정됨</b>":""} <a class=ed data-edit=${i}>✏️ ${EO.has(i)?"닫기":"대학·전형 수정"}</a></div>
+  ${EO.has(i)?`<div class=l>대학</div><input data-i=${i} data-f=univ value="${esc(a.univ)}"><div class=l>전형</div><input data-i=${i} data-f=track value="${esc(a.track)}"><div class=l>학과(모집단위)</div><input data-i=${i} data-f=major value="${esc(a.major)}">`:""}
   <div style="margin:4px 0">${a.type?`<span class=tag>${esc(a.type)}</span>`:""}${a.d1?`<span class=tag>1단계 발표 ${esc(a.d1)}</span>`:""}${a.d2?`<span class=tag>최종 발표 ${esc(a.d2)}</span>`:""}</div>
   ${a.d1?`<div class=l>1단계 결과</div>`+seg(i,"s1",[["","미발표"],["pass","합격"],["fail","불합격"]],a.s1):""}
   ${f1?"":`<div class=l>최종 결과</div>`+seg(i,"fin",[["","미발표"],["pass","합격"],["fail","불합격"],["wait","예비"]],a.fin)}
@@ -56,13 +57,14 @@ function render(){
 }
 $("list").addEventListener("click",e=>{
  const d=e.target.dataset;
- if(d.del!==undefined){if(confirm("이 지원 내역을 삭제할까요?")){apps.splice(+d.del,1);mark();render();}return}
+ if(d.edit!==undefined){const n=+d.edit;EO.has(n)?EO.delete(n):EO.add(n);render();return}
+ if(d.del!==undefined){if(confirm("이 지원 내역을 삭제할까요?")){apps.splice(+d.del,1);EO.clear();mark();render();}return}
  if(!d.f||d.v===undefined)return;const a=apps[+d.i];a[d.f]=d.v;
  if(d.f==="s1"){if(d.v==="fail")a.fin="fail";else if(a.fin==="fail")a.fin=""}
  if(d.f==="fin"&&d.v!=="wait")a.wn="";if(d.f==="fin"&&d.v!=="pass")a.reg="";
  mark();render()});
 $("list").addEventListener("change",e=>{const d=e.target.dataset;if(d.f==="rs"){apps[+d.i].rs=e.target.value;mark();render()}});
-$("list").addEventListener("input",e=>{const d=e.target.dataset;if(d.f&&["wn","rn","note"].includes(d.f)){apps[+d.i][d.f]=e.target.value;mark()}});
+$("list").addEventListener("input",e=>{const d=e.target.dataset;if(d.f&&["wn","rn","note","univ","track","major"].includes(d.f)){const a=apps[+d.i];a[d.f]=e.target.value;if(["univ","track","major"].includes(d.f))a.ed=true;mark()}});
 $("go").onclick=async()=>{
  await cfgP;if(!OPEN)return;
  const code=$("code").value.trim().toUpperCase().replace(/[^A-Z0-9]/g,"");$("e").textContent="";
@@ -77,6 +79,8 @@ $("add").onclick=()=>{const u=$("au").value.trim();if(!u)return;
  apps.push({k:"c"+Date.now(),seq:1000+apps.length,univ:u,track:$("at").value.trim(),major:$("am").value.trim(),type:"",d1:"",d2:"",s1:"",fin:"",wn:"",rs:"",rn:"",reg:"",note:"",cu:true});
  ["au","at","am"].forEach(x=>$(x).value="");mark();render()};
 $("save").onclick=async()=>{
+ if(apps.some(a=>!String(a.univ||"").trim()))return alert("대학 이름은 비워 둘 수 없어요.");
+ apps.forEach(a=>{a.univ=String(a.univ).trim();a.track=String(a.track||"").trim();a.major=String(a.major||"").trim()});
  const miss=apps.findIndex(a=>a.fin==="wait"&&!a.wn);if(miss>=0){alert("예비 번호를 입력해 주세요: "+apps[miss].univ);return}
  try{await updateDoc(ref,{apps,touched:true,updatedAt:serverTimestamp()});dirty=false;$("st").textContent="✅ 저장되었어요";}
  catch(x){alert("저장 실패: "+x.message)}};
