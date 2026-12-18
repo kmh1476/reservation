@@ -54,7 +54,7 @@ body { background: var(--paper); color: var(--ink); font-family: 'Pretendard', s
 .tab-btn:hover:not(.active) { background: #383860; color: #ccc; }
 
 /* ── 탭 컨텐츠 ── */
-.tab-content { display: none; flex: 1; width: 100%; }
+.tab-content { display: none; flex: 1; width: 100%; position: relative; }
 .tab-content.active { display: flex; flex-direction: column; }
 
 /* ── 알림 배너 ── */
@@ -428,15 +428,29 @@ body { background: var(--paper); color: var(--ink); font-family: 'Pretendard', s
   }
 }
 
-/* 📌 스티커 노트 (포스트잇) 전체 컨테이너 */
+/* 📌 스티커 노트: 현재 메인 탭에만 표시되는 독립 레이어 */
+.sticky-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 100;
+}
+.sticky-layer .sticky-note { pointer-events: auto; }
+@media print { .sticky-layer { display: none !important; } }
+
+/* 📌 스티커 노트 (포스트잇) */
 .sticky-note {
   position: absolute;
-  width: 200px;
-  min-height: 180px;
-  background: #fff7b2; /* 포스트잇 시그니처 옐로우 */
-  border: 1px solid #e1d78c;
+  width: min(200px, 100%);
+  height: 180px;
+  min-height: 0;
+  --sticky-bg: #fff7b2;
+  --sticky-fg: #2c3e50;
+  background: var(--sticky-bg);
+  color: var(--sticky-fg);
+  border: 1px solid rgba(0,0,0,.16);
   box-shadow: 3px 3px 10px rgba(0,0,0,0.15);
-  padding: 10px;
+  padding: 10px 10px 18px;
   border-radius: 4px;
   display: flex;
   flex-direction: column;
@@ -445,24 +459,84 @@ body { background: var(--paper); color: var(--ink); font-family: 'Pretendard', s
 }
 
 /* 🤝 드래그가 가능한 상단 핸들 바 */
+/* 상단의 빈 공간은 이동용 손잡이로 유지 */
 .sticky-header {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
-  font-size: 0.75rem;
-  color: #8b804c;
-  border-bottom: 1px dashed #e1d78c;
-  padding-bottom: 4px;
-  margin-bottom: 8px;
-  cursor: move; /* 드래그 가능함을 알리는 커서 */
+  min-height: 25px;
+  flex-shrink: 0;
+  color: var(--sticky-fg);
+  border-bottom: 1px solid rgba(0,0,0,.12);
+  border-bottom-color: color-mix(in srgb, var(--sticky-fg) 24%, transparent);
+  padding-bottom: 3px;
+  margin-bottom: 6px;
+  cursor: move;
+  touch-action: none;
   user-select: none;
+}
+
+.sticky-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.sticky-palette-wrap { position: relative; }
+.sticky-palette-btn, .sticky-del-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  padding: 0;
+  background: transparent;
+  color: var(--sticky-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.sticky-palette-btn:hover, .sticky-del-btn:hover {
+  background-color: color-mix(in srgb, var(--sticky-fg) 12%, transparent);
+}
+.sticky-note.sticky-palette-open { z-index: 101; }
+.sticky-palette-panel {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: -24px;
+  display: grid;
+  grid-template-columns: repeat(3, 24px);
+  gap: 7px;
+  padding: 9px;
+  background: #fffdf8;
+  color: #253040;
+  border: 1px solid #d4c9ba;
+  border-radius: 7px;
+  box-shadow: 0 4px 15px rgba(0,0,0,.16);
+  z-index: 2;
+  cursor: default;
+}
+.sticky-palette-panel[hidden] { display: none; }
+.sticky-color-swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: var(--swatch);
+  border: 1px solid rgba(0,0,0,.16);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.sticky-color-swatch:hover, .sticky-color-swatch:focus-visible,
+.sticky-color-swatch[aria-pressed="true"] {
+  outline: 2px solid #526479;
+  outline-offset: 2px;
 }
 
 /* ❌ 삭제 버튼 */
 .sticky-del-btn {
   background: none;
   border: none;
-  color: #c0392b;
+  color: var(--sticky-fg);
   cursor: pointer;
   font-weight: bold;
   font-size: 0.85rem;
@@ -471,6 +545,9 @@ body { background: var(--paper); color: var(--ink); font-family: 'Pretendard', s
 /* 📝 텍스트 입력창 */
 .sticky-textarea {
   flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
   background: none;
   border: none;
   resize: none;
@@ -478,7 +555,37 @@ body { background: var(--paper); color: var(--ink); font-family: 'Pretendard', s
   font-size: 0.82rem;
   line-height: 1.4;
   outline: none;
-  color: #2c3e50;
+  color: var(--sticky-fg);
+}
+.sticky-textarea::placeholder { color: var(--sticky-fg); opacity: .75; }
+
+/* ↘ 스티커 노트 크기 조절 핸들 */
+.sticky-resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 0 0 4px 0;
+  background: transparent;
+  color: var(--sticky-fg);
+  cursor: nwse-resize;
+  touch-action: none;
+  user-select: none;
+}
+.sticky-resize-handle::before {
+  content: '';
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 11px;
+  height: 11px;
+  background: repeating-linear-gradient(135deg, transparent 0 3px, currentColor 3px 4.5px, transparent 4.5px 6px);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+.sticky-resize-handle:hover, .sticky-resize-handle:focus-visible {
+  background-color: color-mix(in srgb, var(--sticky-fg) 16%, transparent);
 }
 
 /* ➕ 노트 추가 버튼 (탑바용 혹은 대시보드용) */
@@ -496,7 +603,10 @@ body { background: var(--paper); color: var(--ink); font-family: 'Pretendard', s
   gap: 4px;
   box-shadow: 2px 2px 0 rgba(0,0,0,0.1);
 }
-.add-sticky-btn:hover { background: #f39c12; }
+.add-sticky-btn:hover:not(:disabled) { background: #f39c12; }
+.add-sticky-btn { white-space: nowrap; flex-shrink: 0; }
+.add-sticky-btn:disabled { opacity: .5; cursor: not-allowed; }
+.topbar-right { flex-wrap: wrap; }
 
 /* ⚡ 퀵 키워드 패널 스타일 */
 .keyword-panel {
@@ -1009,7 +1119,19 @@ body { background: var(--paper); color: var(--ink); font-family: 'Pretendard', s
 .susi-n b { display: block; font-size: 1.4rem; font-family: 'Nanum Myeongjo', serif; }
 .susi-w { overflow-x: auto; }
 .susi-w table { border-collapse: collapse; width: 100%; white-space: nowrap; }
-.susi-w th, .susi-w td { border-bottom: 1px solid var(--border); padding: 5px 8px; text-align: left; }
+.susi-w .susi-tr { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+.susi-w th, .susi-w td { border-bottom: 1px solid var(--border); padding: 4px 6px; text-align: left; }
 .susi-w th { color: var(--muted); font-weight: 600; }
 .susi-pass { color: var(--open); font-weight: 600; } .susi-fail { color: var(--accent); font-weight: 600; } .susi-wait { color: var(--after-accent); font-weight: 600; }
 .susi-m { color: var(--muted); }
+
+.susi-ov { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 9000; align-items: center; justify-content: center; }
+.susi-bx { background: var(--card); border-radius: 10px; padding: 18px; width: min(420px, 92vw); max-height: 90vh; overflow: auto; font-size: .85rem; }
+.susi-bx label { display: block; margin-top: 8px; font-size: .75rem; color: var(--muted); }
+.susi-bx input, .susi-bx select { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 5px; background: #fff; color: var(--ink); font: inherit; }
+
+.susi-sk { cursor: pointer; user-select: none; }
+.susi-sk:hover { color: var(--ink); }
+
+.susi-cd textarea { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 5px; background: #fff; color: var(--ink); font: inherit; }
+.susi-bt.sm { padding: 2px 7px; font-size: .75rem; }
