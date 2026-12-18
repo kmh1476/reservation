@@ -738,8 +738,12 @@ async function initApp() {
 
 // ── 탭 ──
 window.switchTab = function(tab) {
+  closeStickyPalette();
+  // 편집 중인 노트는 탭을 숨기기 전에 저장합니다.
+  if (document.activeElement?.classList.contains('sticky-textarea')) document.activeElement.blur();
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab===tab));
   document.querySelectorAll('.tab-content').forEach(c => c.classList.toggle('active', c.id==='tab-'+tab));
+  stickyTabChanged();
   // 🖨️ 조퇴증 발급 탭을 열 때마다 현재 반의 학생 명단을 새로 불러옵니다.
   if (tab === 'leave' && typeof refreshLeaveStudentDropdown === 'function') refreshLeaveStudentDropdown();
   // 🎓 수시 결과 탭을 열 때마다 최신 결과를 불러옵니다.
@@ -1520,181 +1524,469 @@ window.openGemsWindow = function() {
 };
 
 // ─────────────────────────────────────────────────────────
-// 📌 화면 비율(%) 대응 및 안전한 이벤트 바인딩 스티커 메모 로직
+// 📌 탭별 스티커 노트 (기존 메모는 대시보드에 유지)
 // ─────────────────────────────────────────────────────────
+const stickyColRef = collection(db, "sticky_notes");
+const stickyNodes = new Map();
+let openStickyPalette = null;
+let stickyReady = false;
+let stickyCreating = false;
 
-// ─────────────────────────────────────────────────────────
-// 📌 [에러 완벽 교정] 화면 비율(%) 대응 및 안전한 스티커 메모 로직
-// ─────────────────────────────────────────────────────────
+function currentStickyTab() {
+  const panel = document.querySelector('.tab-content.active[id^="tab-"]');
+  return panel ? panel.id.slice(4) : 'dashboard';
+}
 
-const stickyColRef = collection(db, "sticky_notes"); 
-
-// 1. 실시간 리스너 및 버튼 이벤트 연결
-async function initStickyNotes() {
-  // 상단 [+] 버튼 연동 (타이밍 에러 방지)
-  const addBtn = document.getElementById('add-sticky-btn');
-  if (addBtn) {
-    addBtn.onclick = null; // 기존 중복 바인딩 방지
-    addBtn.addEventListener('click', () => {
-      addStickyNote();
-    });
+function stickyLayer(tab) {
+  const panel = document.getElementById('tab-' + tab);
+  if (!panel || !panel.classList.contains('tab-content')) return null;
+  let layer = panel.querySelector(':scope > .sticky-layer');
+  if (!layer) {
+    layer = document.createElement('div');
+    layer.className = 'sticky-layer';
+    panel.appendChild(layer);
+    if (stickyResizeObserver) stickyResizeObserver.observe(layer);
   }
+  return layer;
+}
 
-  // 🔒 익명 인증이 끝날 때까지 기다린 뒤 Firestore를 구독합니다.
-  await window._gemsAuthReady;
+function stickyCoordinate(value, fallback) {
+  const n = Number(value);
+  return value == null || !Number.isFinite(n) || n > 100 ? fallback : Math.max(0, n);
+}
 
-  // Firestore 실시간 감시 시작
-  onSnapshot(stickyColRef, (snapshot) => {
-    const container = document.getElementById('tab-dashboard'); 
-    const notesContainer = document.getElementById('sticky-notes-container');
-    if (!container || !notesContainer) return;
-    
-    notesContainer.innerHTML = ''; 
+const STICKY_DEFAULT_COLOR = '#fff7b2';
+const STICKY_COLORS = [
+  {value:'#fff7b2', label:'노란색'},
+  {value:'#ffd6e0', label:'분홍색'},
+  {value:'#d5edff', label:'하늘색'},
+  {value:'#d8f2d6', label:'연두색'},
+  {value:'#e7dcff', label:'연보라색'},
+  {value:'#374151', label:'진회색'}
+];
+const STICKY_DEFAULT_WIDTH = 200;
+const STICKY_DEFAULT_HEIGHT = 180;
+const STICKY_MIN_WIDTH = 140;
+const STICKY_MIN_HEIGHT = 110;
 
-    snapshot.forEach((docSnap) => {
-      const data = docSnap.data();
-      const id = docSnap.id;
-      
-      const noteEl = document.createElement('div');
-      noteEl.className = 'sticky-note';
-      
-      // DB에 저장된 % 값을 현재 창 크기에 맞는 픽셀 비율로 복원
-      const percentX = (data.x > 100) ? 20 : (data.x || 20);
-      const percentY = (data.y > 100) ? 30 : (data.y || 30);
-      
-      noteEl.style.left = percentX + "%";
-      noteEl.style.top = percentY + "%";
-      noteEl.setAttribute('data-id', id);
+function stickyDimension(value, fallback, minimum) {
+  const n = Number(value);
+  return value == null || !Number.isFinite(n) || n <= 0 ? fallback : Math.max(minimum, n);
+}
 
-      // 인라인 onclick을 모두 제거한 내부 구조 생성
-      noteEl.innerHTML = `
-        <div class="sticky-header">
-          <span>메모장</span>
-          <button class="sticky-del-btn">X</button>
-        </div>
-        <textarea class="sticky-textarea" placeholder="내용을 입력하세요.">${data.content || ''}</textarea>
-      `;
+function normalizeStickyColor(value) {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+    ? value.toLowerCase() : STICKY_DEFAULT_COLOR;
+}
 
-      // 자바스크립트 내부에서 삭제 버튼 이벤트 다이렉트 바인딩
-      const delBtn = noteEl.querySelector('.sticky-del-btn');
-      delBtn.addEventListener('click', () => {
-        deleteStickyNote(id);
-      });
+function stickyLuminance(hex) {
+  const rgb = hex.slice(1).match(/../g).map(h => parseInt(h, 16) / 255);
+  const linear = rgb.map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+  return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2];
+}
 
-      // 자바스크립트 내부에서 텍스트 변경 이벤트 다이렉트 바인딩
-      const textarea = noteEl.querySelector('.sticky-textarea');
-      textarea.addEventListener('change', (e) => {
-        updateStickyText(id, e.target.value);
-      });
-
-      // 드래그앤드롭 기능 적용 후 화면에 렌더링
-      makeElementDraggable(noteEl);
-      notesContainer.appendChild(noteEl);
-    });
+function applyStickyColor(state, value) {
+  const color = normalizeStickyColor(value);
+  const luminance = stickyLuminance(color);
+  const inkLuminance = stickyLuminance('#2c3e50');
+  // 밝은 색/어두운 색 모두 읽기 편하도록 글자색을 자동 선택합니다.
+  const ink = (luminance + .05) / (inkLuminance + .05) >= 4.5
+    ? '#2c3e50' : ((1.05 / (luminance + .05)) >= 4.5 ? '#ffffff' : '#000000');
+  state.el.style.setProperty('--sticky-bg', color);
+  state.el.style.setProperty('--sticky-fg', ink);
+  state.swatches.forEach(swatch => {
+    swatch.setAttribute('aria-pressed', String(swatch.dataset.color === color));
   });
 }
 
-// 2. 새 메모 추가 (초기 위치를 % 비율로 설정)
-async function addStickyNote() {
-  try {
-    await addDoc(stickyColRef, {
-      content: "",
-      x: 20, // 가로 20% 지점
-      y: 30, // 세로 30% 지점
-      createdAt: new Date().getTime()
-    });
-  } catch (e) {
-    console.error("생성 실패:", e);
-  }
+function closeStickyPalette(returnFocus = false) {
+  if (!openStickyPalette) return;
+  const state = openStickyPalette;
+  openStickyPalette = null;
+  state.palettePanel.hidden = true;
+  state.paletteButton.setAttribute('aria-expanded', 'false');
+  state.el.classList.remove('sticky-palette-open');
+  if (returnFocus) state.paletteButton.focus({preventScroll:true});
 }
 
-// 3. 내용 수정 자동 저장
-async function updateStickyText(id, value) {
-  try {
-    const docRef = doc(db, "sticky_notes", id);
-    await updateDoc(docRef, { content: value });
-  } catch (e) {
-    console.error("저장 실패:", e);
-  }
+function toggleStickyPalette(state) {
+  if (openStickyPalette === state) { closeStickyPalette(); return; }
+  closeStickyPalette();
+  openStickyPalette = state;
+  state.palettePanel.hidden = false;
+  state.paletteButton.setAttribute('aria-expanded', 'true');
+  state.el.classList.add('sticky-palette-open');
 }
 
-// 4. 메모 삭제
-async function deleteStickyNote(id) {
-  if (!(await customConfirm("삭제하시겠습니까?"))) return;
-  try {
-    const docRef = doc(db, "sticky_notes", id);
-    await deleteDoc(docRef);
-  } catch (e) {
-    console.error("삭제 실패:", e);
-  }
+function selectStickyColor(state, value) {
+  if (!STICKY_COLORS.some(option => option.value === value)) return;
+  state.pendingColor = value;
+  applyStickyColor(state, value);
+  closeStickyPalette(true);
+  saveStickyColor(state);
 }
 
-// 5. 드래그 기능 구현 (% 값 변환 포함)
-function makeElementDraggable(elmnt) {
-  let pos1 = 0, pos2 = 0, pos3 = 0, pos4 = 0;
-  const header = elmnt.querySelector('.sticky-header');
-  
-  if (header) {
-    header.onmousedown = dragMouseDown;
-  } else {
-    elmnt.onmousedown = dragMouseDown;
-  }
-
-  function dragMouseDown(e) {
-    e = e || window.event;
-    if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'BUTTON') return;
+// 팔레트 외부 클릭이나 Esc로 닫기 (다른 스티커의 편집에 영향 없음)
+document.addEventListener('pointerdown', e => {
+  if (openStickyPalette && !openStickyPalette.paletteWrap.contains(e.target)) closeStickyPalette();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && openStickyPalette) {
     e.preventDefault();
-    pos3 = e.clientX;
-    pos4 = e.clientY;
-    document.onmouseup = closeDragElement;
-    document.onmousemove = elementDrag;
+    closeStickyPalette(true);
   }
+});
 
-  function elementDrag(e) {
-    e = e || window.event;
-    e.preventDefault();
-    pos1 = pos3 - e.clientX;
-    pos2 = pos4 - e.clientY;
-    pos3 = e.clientX;
-    pos4 = e.clientY;
-    elmnt.style.top = (elmnt.offsetTop - pos2) + "px";
-    elmnt.style.left = (elmnt.offsetLeft - pos1) + "px";
+async function saveStickyColor(state) {
+  if (state.colorSaving || !state.pendingColor) return;
+  state.colorSaving = true;
+  try {
+    while (state.pendingColor) {
+      const color = state.pendingColor;
+      state.pendingColor = null;
+      if (color === state.color) continue;
+      try {
+        await updateDoc(doc(db, 'sticky_notes', state.id), {color});
+        state.color = color;
+      } catch (e) {
+        console.error('메모 색상 저장 실패:', e);
+        if (!state.pendingColor) applyStickyColor(state, state.color);
+        alert('메모 색상을 저장하지 못했습니다. 다시 선택해 주세요.');
+      }
+    }
+  } finally {
+    state.colorSaving = false;
   }
+}
 
-  async function closeDragElement() {
-    document.onmouseup = null;
-    document.onmousemove = null;
+function placeStickyNote(state) {
+  const {el, layer} = state;
+  if (state.dragging || state.positionSaving || state.resizing || state.sizeSaving || !layer.clientWidth || !layer.clientHeight) return;
+  // 화면이 좁으면 화면 안에만 맞추고, DB에 저장된 원래 크기는 변경하지 않습니다.
+  el.style.width = Math.min(state.width, layer.clientWidth) + 'px';
+  el.style.height = Math.min(state.height, layer.clientHeight) + 'px';
+  const x = Math.min(layer.clientWidth * state.x / 100, Math.max(0, layer.clientWidth - el.offsetWidth));
+  const y = Math.min(layer.clientHeight * state.y / 100, Math.max(0, layer.clientHeight - el.offsetHeight));
+  el.style.left = x + 'px';
+  el.style.top = y + 'px';
+}
 
-    const id = elmnt.getAttribute('data-id');
-    const container = document.getElementById('tab-dashboard');
-    if (!container) return;
+function stickyTabChanged() {
+  const btn = document.getElementById('add-sticky-btn');
+  const tab = currentStickyTab();
+  const selected = document.querySelector('.tab-btn.active');
+  if (btn) {
+    btn.disabled = !stickyReady || stickyCreating;
+    btn.title = (selected ? selected.textContent.trim() : tab) + '에 스티커 노트 추가';
+  }
+  requestAnimationFrame(() => stickyNodes.forEach(placeStickyNote));
+}
 
-    // 현재 픽셀 좌표를 부모 컨테이너 크기 기준 백분율(%)로 변환 계산
-    const parentWidth = container.clientWidth;
-    const parentHeight = container.clientHeight;
+const stickyResizeObserver = typeof ResizeObserver !== 'undefined'
+  ? new ResizeObserver(() => stickyNodes.forEach(placeStickyNote)) : null;
+window.addEventListener('resize', stickyTabChanged);
 
-    const finalXPercent = Math.min(Math.max((elmnt.offsetLeft / parentWidth) * 100, 0), 90).toFixed(1);
-    const finalYPercent = Math.min(Math.max((elmnt.offsetTop / parentHeight) * 100, 0), 90).toFixed(1);
-
-    try {
-      const docRef = doc(db, "sticky_notes", id);
-      await updateDoc(docRef, { 
-        x: parseFloat(finalXPercent), 
-        y: parseFloat(finalYPercent) 
-      });
-    } catch (e) {
-      console.error("위치 저장 실패:", e);
+function renderStickyNotes(snapshot) {
+  const seen = new Set();
+  snapshot.forEach(docSnap => {
+    const data = docSnap.data();
+    const id = docSnap.id;
+    // 구버전 문서에는 tab 필드가 없습니다. Firebase에서 수정하지 않고 대시보드로 해석합니다.
+    const tab = data.tab || 'dashboard';
+    const layer = stickyLayer(tab);
+    if (!layer) return;
+    seen.add(id);
+    let state = stickyNodes.get(id);
+    if (!state) {
+      const el = document.createElement('div');
+      el.className = 'sticky-note';
+      el.dataset.id = id;
+      el.innerHTML = `
+        <div class="sticky-header">
+          <div class="sticky-header-controls">
+            <div class="sticky-palette-wrap">
+              <button type="button" class="sticky-palette-btn" title="배경색 변경" aria-label="배경색 변경" aria-expanded="false">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                  <path d="M12 3a9 9 0 0 0 0 18h1.4a1.5 1.5 0 0 0 1.1-2.5 1.5 1.5 0 0 1 1.1-2.5H18a3 3 0 0 0 3-3c0-5.6-4.1-10-9-10Z"/>
+                  <circle cx="7.5" cy="12" r=".9" fill="currentColor" stroke="none"/>
+                  <circle cx="10" cy="7.7" r=".9" fill="currentColor" stroke="none"/>
+                  <circle cx="14.5" cy="7.7" r=".9" fill="currentColor" stroke="none"/>
+                  <circle cx="17" cy="11.5" r=".9" fill="currentColor" stroke="none"/>
+                </svg>
+              </button>
+              <div class="sticky-palette-panel" role="group" aria-label="배경색 선택" hidden>
+                ${STICKY_COLORS.map(({value,label}) => `<button type="button" class="sticky-color-swatch" style="--swatch:${value}" data-color="${value}" title="${label}" aria-label="${label}" aria-pressed="false"></button>`).join('')}
+              </div>
+            </div>
+            <button type="button" class="sticky-del-btn" title="메모 삭제" aria-label="메모 삭제">×</button>
+          </div>
+        </div>
+        <textarea class="sticky-textarea" aria-label="스티커 노트 내용" placeholder="내용을 입력하세요."></textarea>
+        <button type="button" class="sticky-resize-handle" title="드래그하여 크기 조절 (방향키도 사용 가능)" aria-label="메모 크기 조절: 드래그 또는 방향키"></button>
+      `;
+      const textarea = el.querySelector('textarea');
+      const paletteWrap = el.querySelector('.sticky-palette-wrap');
+      const paletteButton = el.querySelector('.sticky-palette-btn');
+      const palettePanel = el.querySelector('.sticky-palette-panel');
+      const swatches = [...el.querySelectorAll('.sticky-color-swatch')];
+      state = {el, layer, textarea, id, paletteWrap, paletteButton, palettePanel, swatches, color:STICKY_DEFAULT_COLOR,
+        pendingColor:null, colorSaving:false,
+        dirty:false, saving:false, dragging:false, positionSaving:false, resizing:false, sizeSaving:false};
+      paletteWrap.addEventListener('pointerdown', e => e.stopPropagation());
+      paletteButton.addEventListener('click', () => toggleStickyPalette(state));
+      swatches.forEach(swatch => swatch.addEventListener('click', () => selectStickyColor(state, swatch.dataset.color)));
+      stickyNodes.set(id, state);
+      textarea.value = data.content || '';
+      textarea.addEventListener('input', () => { state.dirty = true; });
+      textarea.addEventListener('blur', () => saveStickyDraft(state));
+      el.querySelector('.sticky-del-btn').addEventListener('click', () => deleteStickyNote(id));
+      makeElementDraggable(state);
+      makeStickyResizable(state);
+      layer.appendChild(el);
+    } else if (state.layer !== layer) {
+      state.layer = layer;
+      layer.appendChild(state.el);
+    }
+    // 다른 노트의 실시간 업데이트 때문에 입력 중인 노트를 다시 만들지 않습니다.
+    if (!state.dirty && !state.saving) {
+      const value = data.content || '';
+      if (state.textarea.value !== value) state.textarea.value = value;
+    }
+    if (!state.dragging && !state.positionSaving && !state.resizing && !state.sizeSaving) {
+      state.x = stickyCoordinate(data.x, 20);
+      state.y = stickyCoordinate(data.y, 30);
+    }
+    if (!state.pendingColor && !state.colorSaving) {
+      state.color = normalizeStickyColor(data.color);
+      applyStickyColor(state, state.color);
+    }
+    if (!state.resizing && !state.sizeSaving) {
+      state.width = stickyDimension(data.width, STICKY_DEFAULT_WIDTH, STICKY_MIN_WIDTH);
+      state.height = stickyDimension(data.height, STICKY_DEFAULT_HEIGHT, STICKY_MIN_HEIGHT);
+    }
+    placeStickyNote(state);
+  });
+  for (const [id, state] of stickyNodes) {
+    if (!seen.has(id)) {
+      if (openStickyPalette === state) closeStickyPalette();
+      state.pendingColor = null;
+      state.el.remove();
+      stickyNodes.delete(id);
     }
   }
 }
 
-// 6. 페이지 로드 완수 시 구동 시작
-(() => {
-  initStickyNotes();
-})(); // (defer 스크립트라 DOM은 이미 준비됨 — DOMContentLoaded 대기 제거)
-// ─────────────────────────────────────────────────────────
-// 💡 모듈 스코프 탈출을 위해 전역(window) 객체에 함수 등록
-// ─────────────────────────────────────────────────────────
+async function initStickyNotes() {
+  const btn = document.getElementById('add-sticky-btn');
+  if (btn) {
+    btn.onclick = addStickyNote;
+    btn.disabled = true;
+  }
+  await window._gemsAuthReady;
+  onSnapshot(stickyColRef, snapshot => {
+    renderStickyNotes(snapshot);
+    stickyReady = true;
+    stickyTabChanged();
+  }, error => {
+    stickyReady = false;
+    stickyTabChanged();
+    console.error('스티커 노트 로드 실패:', error);
+    alert('스티커 노트를 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.');
+  });
+}
+
+async function addStickyNote() {
+  if (!stickyReady || stickyCreating) return;
+  const tab = currentStickyTab(); // 클릭 순간의 탭을 저장 (비동기 저장 중 탭을 바꿔도 유지)
+  const layer = stickyLayer(tab);
+  if (!layer) return;
+  const btn = document.getElementById('add-sticky-btn');
+  stickyCreating = true;
+  if (btn) btn.disabled = true;
+  const count = [...stickyNodes.values()].filter(state => state.layer === layer).length;
+  const offset = (count % 6) * 24;
+  const rect = layer.getBoundingClientRect();
+  const visibleHeight = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(0, rect.top));
+  const x = 20 + (layer.clientWidth ? offset / layer.clientWidth * 100 : 0);
+  const y = layer.clientHeight
+    ? (Math.max(0, -rect.top) + visibleHeight * .3 + offset) / layer.clientHeight * 100
+    : 30;
+  try {
+    const ref = await addDoc(stickyColRef, {
+      tab, content: '', x: Math.min(90, x), y: Math.min(90, y),
+      width: STICKY_DEFAULT_WIDTH, height: STICKY_DEFAULT_HEIGHT,
+      color: STICKY_DEFAULT_COLOR, createdAt: Date.now()
+    });
+    const created = stickyNodes.get(ref.id);
+    if (created && currentStickyTab() === tab) created.textarea.focus();
+  } catch (e) {
+    console.error('스티커 노트 생성 실패:', e);
+    alert('스티커 노트를 추가하지 못했습니다. 다시 시도해 주세요.');
+  } finally {
+    stickyCreating = false;
+    stickyTabChanged();
+  }
+}
+
+async function saveStickyDraft(state) {
+  if (!state.dirty || state.saving) return;
+  const value = state.textarea.value;
+  state.saving = true;
+  try {
+    await updateStickyText(state.id, value);
+    state.dirty = state.textarea.value !== value;
+  } catch (e) {
+    console.error('메모 저장 실패:', e);
+    alert('메모 저장에 실패했습니다. 내용을 확인한 뒤 노트를 다시 선택하고 다른 곳을 클릭해 주세요.');
+  } finally {
+    state.saving = false;
+  }
+  if (state.dirty && state.textarea.value !== value && document.activeElement !== state.textarea) saveStickyDraft(state);
+}
+
+function updateStickyText(id, value) {
+  return updateDoc(doc(db, 'sticky_notes', id), {content:value});
+}
+
+async function deleteStickyNote(id) {
+  if (!(await customConfirm('삭제하시겠습니까?'))) return;
+  try {
+    await deleteDoc(doc(db, 'sticky_notes', id));
+  } catch (e) {
+    console.error('메모 삭제 실패:', e);
+    alert('스티커 노트를 삭제하지 못했습니다.');
+  }
+}
+
+function makeElementDraggable(state) {
+  const {el} = state;
+  const header = el.querySelector('.sticky-header');
+  let startX, startY, left, top, pointerId;
+  header.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.target.closest('button, input') || state.positionSaving || state.resizing || state.sizeSaving) return;
+    e.preventDefault();
+    if (document.activeElement === state.textarea) state.textarea.blur();
+    state.dragging = true;
+    pointerId = e.pointerId;
+    startX = e.clientX; startY = e.clientY;
+    left = el.offsetLeft; top = el.offsetTop;
+    header.setPointerCapture(pointerId);
+  });
+  header.addEventListener('pointermove', e => {
+    if (!state.dragging || e.pointerId !== pointerId) return;
+    const {layer} = state;
+    el.style.left = Math.max(0, Math.min(left + e.clientX - startX, layer.clientWidth - el.offsetWidth)) + 'px';
+    el.style.top = Math.max(0, Math.min(top + e.clientY - startY, layer.clientHeight - el.offsetHeight)) + 'px';
+  });
+  async function finish(e) {
+    if (!state.dragging || e.pointerId !== pointerId) return;
+    state.dragging = false;
+    const {layer} = state;
+    if (!layer.clientWidth || !layer.clientHeight) return;
+    const oldX = state.x, oldY = state.y;
+    state.x = Number((el.offsetLeft / layer.clientWidth * 100).toFixed(1));
+    state.y = Number((el.offsetTop / layer.clientHeight * 100).toFixed(1));
+    state.positionSaving = true;
+    try {
+      await updateDoc(doc(db, 'sticky_notes', state.id), {x:state.x, y:state.y});
+    } catch (e) {
+      state.x = oldX; state.y = oldY;
+      console.error('메모 위치 저장 실패:', e);
+      alert('메모 위치를 저장하지 못했습니다.');
+    } finally {
+      state.positionSaving = false;
+      placeStickyNote(state);
+    }
+  }
+  header.addEventListener('pointerup', finish);
+  header.addEventListener('pointercancel', finish);
+  header.addEventListener('lostpointercapture', finish);
+}
+
+// 스티커 노트의 오른쪽 아래 모서리 크기 조절 및 DB 저장
+function makeStickyResizable(state) {
+  const {el} = state;
+  const handle = el.querySelector('.sticky-resize-handle');
+  let startX, startY, startWidth, startHeight, pointerId;
+
+  function canResize() {
+    return !state.dragging && !state.positionSaving && !state.resizing && !state.sizeSaving
+      && state.layer.clientWidth > 0 && state.layer.clientHeight > 0;
+  }
+
+  function preview(width, height) {
+    const {layer} = state;
+    // 우측/하단이 탭 바깥으로 나가지 않도록 제한합니다.
+    const maxWidth = Math.max(1, layer.clientWidth - el.offsetLeft);
+    const maxHeight = Math.max(1, layer.clientHeight - el.offsetTop);
+    el.style.width = Math.round(Math.max(Math.min(STICKY_MIN_WIDTH, maxWidth), Math.min(width, maxWidth))) + 'px';
+    el.style.height = Math.round(Math.max(Math.min(STICKY_MIN_HEIGHT, maxHeight), Math.min(height, maxHeight))) + 'px';
+  }
+
+  async function saveSize() {
+    const {layer} = state;
+    if (!layer.clientWidth || !layer.clientHeight) return;
+    // 화면에 맞춰 축소된 경우에도 실제 조절하지 않은 축의 저장 크기는 유지합니다.
+    const width = el.offsetWidth === startWidth ? state.width : Math.max(STICKY_MIN_WIDTH, el.offsetWidth);
+    const height = el.offsetHeight === startHeight ? state.height : Math.max(STICKY_MIN_HEIGHT, el.offsetHeight);
+    if (width === state.width && height === state.height) { placeStickyNote(state); return; }
+    const previous = {width:state.width, height:state.height, x:state.x, y:state.y};
+    Object.assign(state, {
+      width, height,
+      x: Number((el.offsetLeft / layer.clientWidth * 100).toFixed(1)),
+      y: Number((el.offsetTop / layer.clientHeight * 100).toFixed(1))
+    });
+    state.sizeSaving = true;
+    try {
+      await updateDoc(doc(db, 'sticky_notes', state.id), {
+        width:state.width, height:state.height, x:state.x, y:state.y
+      });
+    } catch (e) {
+      Object.assign(state, previous);
+      console.error('메모 크기 저장 실패:', e);
+      alert('메모 크기를 저장하지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      state.sizeSaving = false;
+      placeStickyNote(state);
+    }
+  }
+
+  handle.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !canResize()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (document.activeElement === state.textarea) state.textarea.blur();
+    state.resizing = true;
+    pointerId = e.pointerId;
+    startX = e.clientX; startY = e.clientY;
+    startWidth = el.offsetWidth; startHeight = el.offsetHeight;
+    handle.setPointerCapture(pointerId);
+  });
+  handle.addEventListener('pointermove', e => {
+    if (!state.resizing || e.pointerId !== pointerId) return;
+    preview(startWidth + e.clientX - startX, startHeight + e.clientY - startY);
+  });
+  function finish(e) {
+    if (!state.resizing || e.pointerId !== pointerId) return;
+    state.resizing = false;
+    if (e.type === 'pointercancel') { placeStickyNote(state); return; }
+    saveSize();
+  }
+  handle.addEventListener('pointerup', finish);
+  handle.addEventListener('pointercancel', finish);
+  handle.addEventListener('lostpointercapture', finish);
+  handle.addEventListener('keydown', e => {
+    if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key) || !canResize()) return;
+    e.preventDefault();
+    startWidth = el.offsetWidth; startHeight = el.offsetHeight;
+    const step = e.shiftKey ? 40 : 10;
+    preview(startWidth + (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0),
+      startHeight + (e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0));
+    saveSize();
+  });
+}
+
+initStickyNotes();
 window.addStickyNote = addStickyNote;
 window.deleteStickyNote = deleteStickyNote;
 window.updateStickyText = updateStickyText;
