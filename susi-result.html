@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>수시 결과 입력</title>
+<title>입시 지원 및 결과 입력</title>
 <style>
 :root{--bg:#f5f6fa;--c:#fff;--t:#1d2433;--m:#6b7385;--b:#dde1ea;--p:#3b5bdb}
 @media(prefers-color-scheme:dark){:root{--bg:#14171f;--c:#1e232e;--t:#e8ebf2;--m:#98a0b3;--b:#323a4a;--p:#7c96ff}}
@@ -14,32 +14,110 @@ input,select,textarea{width:100%;padding:9px;border:1px solid var(--b);border-ra
 .l{font-size:12px;color:var(--m);margin-top:6px}h3{margin:0;font-size:16px}.tag{font-size:12px;background:var(--bg);border:1px solid var(--b);border-radius:6px;padding:1px 6px;margin-right:4px}
 .bar{position:fixed;left:0;right:0;bottom:0;background:var(--c);border-top:1px solid var(--b);padding:10px 14px;display:flex;gap:10px;align-items:center;justify-content:center}
 .err{color:#e03131;font-size:13px}.hide{display:none}a.del{color:#e03131;font-size:12px;cursor:pointer;float:right}a.ed{color:var(--p);font-size:13px;cursor:pointer;margin-left:6px}
+.mode-switch{display:flex;gap:8px;margin:14px 0}.mode-switch button{flex:1;padding:12px;border-radius:9px;border:1px solid var(--b);background:var(--c);color:var(--t);font:inherit;font-weight:700;cursor:pointer}.mode-switch button.active{background:var(--p);color:white;border-color:var(--p)}.mode-switch button:disabled{opacity:.55;cursor:not-allowed}.mode-switch small{display:block;font-size:11px;font-weight:400;margin-top:3px}.regular-grid{display:grid;grid-template-columns:1fr;gap:3px}.reg-group h3{display:flex;align-items:center;gap:6px}.reg-group .group-mark{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:var(--p);color:#fff;font-weight:700}.reg-group label{display:block;margin-top:7px;color:var(--m);font-size:12px}.reg-group input,.reg-group select{margin:3px 0}.reg-group [hidden], [hidden]{display:none!important}.btn:disabled{opacity:.6;cursor:not-allowed}.reg-info{font-size:13px;color:var(--m);margin:6px 0}.bar .m{max-width:60%;overflow-wrap:anywhere}
 </style></head><body><main>
-<h1>📋 수시 결과 입력 <span id="yr" class="m"></span></h1>
+<h1>📋 입시 지원 및 결과 입력 <span id="yr" class="m"></span></h1>
 <div id="login" class="card">
  <div class="m">선생님이 개인별로 알려 준 <b>입력 코드</b>를 넣어 주세요.</div>
  <input id="code" autocapitalize="characters" autocomplete="off" maxlength="8" placeholder="입력 코드 (예: K7M3QX)" style="text-transform:uppercase;letter-spacing:2px">
  <button class="btn" id="go" style="width:100%;margin-top:6px">내 지원 내역 보기</button><div id="e" class="err"></div>
 </div>
-<div id="app" class="hide"><div class="m" id="who"></div><div id="list"></div>
+<div id="app" class="hide"><div class="m" id="who"></div>
+ <div class="mode-switch" role="group" aria-label="입시 구분"><button type="button" id="mode-susi" aria-pressed="false">수시<small id="status-susi"></small></button><button type="button" id="mode-regular" aria-pressed="false">정시<small id="status-regular"></small></button></div>
+ <div id="mode-hint" class="m">입력할 항목을 선택해 주세요.</div>
+ <section id="susi-panel" hidden><div id="list"></div>
  <details class="card"><summary>➕ 목록에 없는 지원 추가</summary>
  <input id="au" placeholder="대학"><input id="at" placeholder="전형명"><input id="am" placeholder="모집단위(학과)">
- <button class="btn" id="add">추가</button></details></div>
+ <button class="btn" id="add">추가</button></details></section>
+ <section id="regular-panel" hidden><p class="reg-info">지원한 군만 입력하세요. 지원하지 않은 군은 비워 두면 됩니다. 모두 비워 저장하면 정시 미지원으로 기록돼요.</p><div id="regular-list"></div></section>
+ </div>
 </main>
 <div class="bar hide" id="bar"><span class="m" id="st">변경사항 없음</span><button class="btn" id="save">저장</button></div>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {getFirestore,doc,getDoc,updateDoc,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {getFirestore,doc,getDoc,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 const CFG={apiKey:"AIzaSyDFGcLsVUPWrczjPyT4caEg1o7zdKGN-b8",authDomain:"my-counsel-9b532.firebaseapp.com",projectId:"my-counsel-9b532",appId:"1:51705550332:web:67766fdeb1214524190e79"};
 const COL="susi_results";
 const db=getFirestore(initializeApp(CFG));
 const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 let ref,apps=[],dirty=false,Y=0;const EO=new Set();
-let OPEN=false;
-const cfgP=getDoc(doc(db,"susi_config","current")).then(c=>{const d=c.exists()?c.data():{};Y=d.year||0;OPEN=!!Y&&d.open!==false;$("yr").textContent=Y?Y+"학년도":"";if(!Y||d.open===false){$("login").innerHTML="<div class=m>지금은 결과 입력 기간이 아니에요. 선생님 안내를 기다려 주세요.</div>"}}).catch(()=>{});
+let SUSI_OPEN=false,REG_OPEN=false,mode="",regularDirty=false,saving=false,baseApps=[],baseRegular=[],regularItems=[],regularTouched=false,susiTouched=false;
+const configRef=()=>doc(db,"susi_config","current");
+const GROUPS=["가","나","다"];
+const STATUS={"":"미발표",pass:"합격",wait:"예비",fail:"불합격"};
+const REG={"":"미정",yes:"등록",no:"미등록"};
+const textField=v=>String(v??"");
+function regularNormalize(value){
+ const arr=Array.isArray(value)?value:[];
+ return GROUPS.map(group=>{
+  const a=arr.find(x=>x&&x.group===group)||{};
+  const fin=Object.hasOwn(STATUS,a.fin)?a.fin:"";
+  return {group,univ:textField(a.univ),major:textField(a.major),fin,
+   wn:fin==="wait"?textField(a.wn):"",reg:fin==="pass"&&Object.hasOwn(REG,a.reg)?a.reg:""};
+ });
+}
+function regularValidate(value){
+ const items=regularNormalize(value).map(a=>({...a,univ:a.univ.trim(),major:a.major.trim(),wn:a.wn.trim()}));
+ for(const a of items){
+  if(!a.univ&&!a.major){if(a.fin||a.wn||a.reg)throw new Error(a.group+"군에 결과만 입력할 수 없어요.");continue;}
+  if(!a.univ||!a.major)throw new Error(a.group+"군의 대학과 학과를 모두 입력해 주세요.");
+  if(a.univ.length>120||a.major.length>160)throw new Error(a.group+"군 대학/학과 입력이 너무 길어요.");
+  if(a.fin==="wait"&&a.wn&&!/^[1-9]\d{0,5}$/.test(a.wn))throw new Error(a.group+"군 예비 번호는 양의 정수로 입력해 주세요.");
+ }
+ return items.filter(a=>a.univ&&a.major);
+}
+const regularSame=(a,b)=>JSON.stringify(regularNormalize(a))===JSON.stringify(regularNormalize(b));
+
+const cfgP=getDoc(configRef()).then(c=>{
+ const d=c.exists()?c.data():{};Y=Number(d.year)||0;SUSI_OPEN=!!Y&&d.open!==false;REG_OPEN=!!Y&&d.regularOpen===true;
+ $("yr").textContent=Y?Y+"학년도":"";
+ if(!SUSI_OPEN&&!REG_OPEN){$("go").disabled=true;$("code").disabled=true;$("e").textContent="지금은 결과 입력 기간이 아니에요. 선생님 안내를 기다려 주세요."}
+}).catch(()=>{$("go").disabled=true;$("e").textContent="입력 기간을 확인하지 못했어요. 새로고침해 주세요."});
 const RS=["수능최저 미충족","점수 부족(경쟁 탈락)","결시·미응시","서류·자격 미달","기타"];
 const seg=(i,f,o,c)=>`<div class=seg>${o.map(([v,l])=>`<button data-i=${i} data-f=${f} data-v="${v}" class="${c===v?"on "+v:""}">${l}</button>`).join("")}</div>`;
-function mark(){dirty=true;$("st").textContent="저장하지 않은 변경사항이 있어요";}
+function status(){
+ $("status-susi").textContent=!SUSI_OPEN?"입력 기간 아님":dirty?"저장 필요":susiTouched?"저장 완료":"입력 가능";
+ $("status-regular").textContent=!REG_OPEN?"입력 기간 아님":regularDirty?"저장 필요":regularTouched?"저장 완료":"입력 가능";
+ const changed=mode==="susi"?dirty:regularDirty;
+ $("st").textContent=changed?"저장하지 않은 변경사항이 있어요":mode==="regular"&&!regularTouched?"정시 지원 정보 입력 후 저장":"변경사항 없음";
+ $("save").textContent=mode==="regular"?"정시 저장":"수시 저장";
+}
+function mark(){dirty=true;status()}
+function chooseMode(next){
+ if(saving||next==="susi"&&!SUSI_OPEN||next==="regular"&&!REG_OPEN)return;
+ mode=next;
+ for(const kind of ["susi","regular"]){
+  $("mode-"+kind).classList.toggle("active",mode===kind);
+  $("mode-"+kind).setAttribute("aria-pressed",String(mode===kind));
+  $(kind+"-panel").hidden=mode!==kind;
+ }
+ $("mode-hint").hidden=true;$("bar").classList.remove("hide");
+ status();
+}
+$("mode-susi").onclick=()=>chooseMode("susi");
+$("mode-regular").onclick=()=>chooseMode("regular");
+function renderRegular(){
+ $("regular-list").innerHTML=regularItems.map((a,i)=>`<div class="card reg-group" data-reg-index="${i}">
+ <h3><span class="group-mark">${a.group}</span>군 지원</h3>
+ <div class="regular-grid">
+ <label for="reg-u-${i}">지원 대학</label><input id="reg-u-${i}" maxlength="120" data-ri="${i}" data-rf="univ" value="${esc(a.univ)}" placeholder="대학교">
+ <label for="reg-m-${i}">지원 학과</label><input id="reg-m-${i}" maxlength="160" data-ri="${i}" data-rf="major" value="${esc(a.major)}" placeholder="학과 / 모집단위">
+ <div class="l">결과</div>${Object.entries(STATUS).length?'<div class="seg">'+Object.entries(STATUS).map(([v,l])=>`<button type="button" data-ri="${i}" data-rf="fin" data-rv="${v}" class="${a.fin===v?"on "+v:""}">${l}</button>`).join("")+"</div>":""}
+ ${a.fin==="wait"?`<label for="reg-w-${i}">예비 번호 (선택)</label><input id="reg-w-${i}" type="number" min="1" max="999999" data-ri="${i}" data-rf="wn" value="${esc(a.wn)}" placeholder="예비 번호">`:""}
+ ${a.fin==="pass"?`<div class="l">최종 등록 여부</div><div class="seg">${Object.entries(REG).map(([v,l])=>`<button type="button" data-ri="${i}" data-rf="reg" data-rv="${v}" class="${a.reg===v?"on "+v:""}">${l}</button>`).join("")}</div>`:""}
+ </div></div>`).join("");
+}
+$("regular-list").addEventListener("input",e=>{
+ if(saving)return;const d=e.target.dataset;if(!["univ","major","wn"].includes(d.rf))return;
+ regularItems[+d.ri][d.rf]=e.target.value;regularDirty=true;status();
+});
+$("regular-list").addEventListener("click",e=>{
+ if(saving)return;const d=e.target.dataset;if(d.rv===undefined||!["fin","reg"].includes(d.rf))return;
+ const a=regularItems[+d.ri];a[d.rf]=d.rv;
+ if(a.fin!=="wait")a.wn="";if(a.fin!=="pass")a.reg="";
+ regularDirty=true;renderRegular();status();
+});
+
 function render(){
  $("list").innerHTML=apps.map((a,i)=>{
   const f1=a.s1==="fail",bad=f1||a.fin==="fail";
@@ -66,23 +144,61 @@ $("list").addEventListener("click",e=>{
 $("list").addEventListener("change",e=>{const d=e.target.dataset;if(d.f==="rs"){apps[+d.i].rs=e.target.value;mark();render()}});
 $("list").addEventListener("input",e=>{const d=e.target.dataset;if(d.f&&["wn","rn","note","univ","track","major"].includes(d.f)){const a=apps[+d.i];a[d.f]=e.target.value;if(["univ","track","major"].includes(d.f))a.ed=true;mark()}});
 $("go").onclick=async()=>{
- await cfgP;if(!OPEN)return;
+ await cfgP;if(!SUSI_OPEN&&!REG_OPEN||$("go").disabled)return;
  const code=$("code").value.trim().toUpperCase().replace(/[^A-Z0-9]/g,"");$("e").textContent="";
  if(code.length<6){$("e").textContent="입력 코드를 정확히 넣어 주세요.";return}
+ $("go").disabled=true;
  try{ref=doc(db,COL,Y+"-"+code);const s=await getDoc(ref);
   if(!s.exists()){$("e").textContent="코드를 다시 확인해 주세요.";return}
-  const d=s.data();apps=d.apps||[];$("login").classList.add("hide");$("app").classList.remove("hide");$("bar").classList.remove("hide");
-  $("who").textContent=d.id+" "+d.name+" · 지원 "+apps.length+"건";render();
- }catch(x){$("e").textContent="접속 오류: "+x.message}};
-cfgP.then(()=>{const c=new URLSearchParams(location.search).get("c");if(c&&OPEN){$("code").value=c;$("go").click()}});
+  const d=s.data();apps=Array.isArray(d.apps)?d.apps:[];baseApps=JSON.parse(JSON.stringify(apps));
+  regularItems=regularNormalize(d.regularApps);baseRegular=regularNormalize(d.regularApps);
+  regularTouched=d.regularTouched===true;susiTouched=d.touched===true;
+  $("login").classList.add("hide");$("app").classList.remove("hide");
+  $("who").textContent=d.id+" "+d.name;
+  $("mode-susi").disabled=!SUSI_OPEN;$("mode-regular").disabled=!REG_OPEN;
+  render();renderRegular();status();
+  if(SUSI_OPEN&&!REG_OPEN)chooseMode("susi");else if(REG_OPEN&&!SUSI_OPEN)chooseMode("regular");
+ }catch(x){$("e").textContent="접속 오류: "+x.message}finally{$("go").disabled=false}};
+cfgP.then(()=>{const c=new URLSearchParams(location.search).get("c");if(c&&(SUSI_OPEN||REG_OPEN)){$("code").value=c;$("go").click()}});
+$("code").addEventListener("keydown",e=>{if(e.key==="Enter")$("go").click()});
 $("add").onclick=()=>{const u=$("au").value.trim();if(!u)return;
  apps.push({k:"c"+Date.now(),seq:1000+apps.length,univ:u,track:$("at").value.trim(),major:$("am").value.trim(),type:"",d1:"",d2:"",s1:"",fin:"",wn:"",rs:"",rn:"",reg:"",note:"",cu:true});
  ["au","at","am"].forEach(x=>$(x).value="");mark();render()};
 $("save").onclick=async()=>{
- if(apps.some(a=>!String(a.univ||"").trim()))return alert("대학 이름은 비워 둘 수 없어요.");
- apps.forEach(a=>{a.univ=String(a.univ).trim();a.track=String(a.track||"").trim();a.major=String(a.major||"").trim()});
- const miss=apps.findIndex(a=>a.fin==="wait"&&!a.wn);if(miss>=0){alert("예비 번호를 입력해 주세요: "+apps[miss].univ);return}
- try{await updateDoc(ref,{apps,touched:true,updatedAt:serverTimestamp()});dirty=false;$("st").textContent="✅ 저장되었어요";}
- catch(x){alert("저장 실패: "+x.message)}};
-addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+ if(saving||!mode||!ref)return;
+ const kind=mode;
+ let data;
+ try{
+  if(kind==="regular")data=regularValidate(regularItems);
+  else{
+   if(apps.some(a=>!String(a.univ||"").trim()))throw new Error("대학 이름은 비워 둘 수 없어요.");
+   data=apps.map(a=>({...a,univ:String(a.univ).trim(),track:String(a.track||"").trim(),major:String(a.major||"").trim()}));
+   const miss=data.find(a=>a.fin==="wait"&&!a.wn);
+   if(miss)throw new Error("예비 번호를 입력해 주세요: "+miss.univ);
+  }
+ }catch(e){alert(e.message);return}
+ saving=true;$("save").disabled=true;$("app").inert=true;$("st").textContent="저장 중…";
+ try{
+  await runTransaction(db,async tx=>{
+   const conf=await tx.get(configRef()),snap=await tx.get(ref);
+   if(!conf.exists()||Number(conf.data().year)!==Y||!(kind==="susi"?conf.data().open!==false:conf.data().regularOpen===true))throw new Error("입력 기간이 종료되었거나 학년도가 변경되었어요.");
+   if(!snap.exists())throw new Error("학생 정보가 변경됐어요. 다시 로그인해 주세요.");
+   const latest=snap.data();
+   if(kind==="regular"){
+    if(!regularSame(latest.regularApps,baseRegular))throw new Error("선생님 또는 다른 기기에서 정시 정보가 변경됐어요. 변경 내용을 확인한 다음 새로고침해 주세요.");
+    tx.update(ref,{regularApps:data,regularTouched:true,regularUpdatedAt:serverTimestamp()});
+   }else{
+    // 기존 수시 지원 결과를 동시 수정 시 무조건 덮어쓰지 않습니다.
+    const canonical=v=>JSON.stringify(v,(_k,x)=>x&&typeof x==="object"&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
+    if(canonical(latest.apps||[])!==canonical(baseApps))throw new Error("선생님 또는 다른 기기에서 수시 정보가 변경됐어요. 변경 내용을 확인한 다음 새로고침해 주세요.");
+    tx.update(ref,{apps:data,touched:true,updatedAt:serverTimestamp()});
+   }
+  });
+  if(kind==="regular"){regularItems=regularNormalize(data);baseRegular=regularNormalize(data);regularDirty=false;regularTouched=true;renderRegular()}
+  else{apps=data;baseApps=JSON.parse(JSON.stringify(data));dirty=false;susiTouched=true;render()}
+  status();$("st").textContent="✅ 저장되었어요";
+ }catch(e){status();alert("저장 실패: "+e.message)}
+ finally{saving=false;$("save").disabled=false;$("app").inert=false}
+};
+addEventListener("beforeunload",e=>{if(dirty||regularDirty||saving){e.preventDefault();e.returnValue=""}});
 </script></body></html>
